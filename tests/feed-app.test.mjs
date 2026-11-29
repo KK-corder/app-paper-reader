@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { startApp } from '../js/app.mjs';
-import { japanDay } from '../js/feed.mjs';
+import { demoFeedDates, japanDay } from '../js/feed.mjs';
+import { renderFeed } from '../js/feed-view.mjs';
 import { makeDOM, eventually } from './support/dom.mjs';
 import { feedDrive } from './support/feed-drive.mjs';
 import { savedSession } from './support/reading-drive.mjs';
@@ -46,12 +47,46 @@ async function realApp(t, server = feedDrive(libraryForDrive()), saved = savedSe
   return { ...dom, app, server };
 }
 
+test('second today card skips and uploads only its own paper while the first abstract stays open', async t => {
+  const library = libraryForDrive();
+  library.feed.push({ ...fixture.feed[1], served: japanDay() });
+  const dom = await realApp(t, feedDrive(library));
+  const cards = () => dom.$('feed-list').children.filter(node => node.className === 'feed-card');
+  cards()[0].querySelector('details').open = true;
+  await button(cards()[1], '見送る').emit('click');
+  assert.equal(cards()[0].querySelector('details').open, true);
+  assert.ok(button(cards()[0], '見送る'));
+  assert.ok(button(cards()[1], '取り消す'));
+  await button(cards()[1], '取り消す').emit('click');
+  await button(cards()[1], 'PDF を入れる').emit('click');
+  await choose(cards()[1]);
+  await dom.$('back-list').emit('click');
+  assert.equal(cards()[0].querySelector('details').open, true);
+  assert.ok(button(cards()[0], 'PDF を入れる'));
+  assert.ok(button(cards()[1], '読む'));
+  assert.deepEqual(dom.server.log.events.map(event => [event.key, event.action]),
+    ['skip', 'unskip', 'pdf'].map(action => [fixture.feed[1].key, action]));
+  assert.equal(dom.server.log.events.at(-1).name, fixture.feed[1].pdf_name);
+  assert.equal(dom.$('reader-title').textContent, fixture.feed[1].title);
+});
+
+test('generated demo retains a two-paper day and a single-paper day after date shifting', () => {
+  const data = demoFeedDates(fixture, Date.parse('2027-01-01T00:30:00+09:00'));
+  assert.deepEqual(data.feed.slice(0, 3).map(item => item.served), ['2027-01-01', '2027-01-01', '2026-12-31']);
+  const dom = makeDOM();
+  const container = dom.$('feed-list');
+  renderFeed(dom.document, container, data.feed, { today: '2026-12-31', days: 0, messages: new Map() });
+  assert.equal(container.descendants('h2')[0].textContent, '今日の一本');
+  assert.equal(container.children.filter(node => node.className === 'feed-card').length, 1);
+});
+
 test('demo shows today summaries, a collapsed abstract, five waiting papers, and days independently of filters and search', async t => {
   const dom = makeDOM();
   const app = await startApp({ ...dom, Viewer, fetcher: demoFetch });
   t.after(() => app.dispose());
   const text = dom.$('feed-list').textContent;
-  assert.match(text, /今日の一本/);
+  assert.match(text, /行きの一本.*帰りの一本/);
+  assert.equal(dom.$('feed-list').children.filter(node => node.className === 'feed-card').length, 2);
   assert.match(text, /これは何の論文か/);
   assert.match(text, /あなたにとっての意味/);
   assert.match(text, /この 7 日で PDF を入れた日 0\/7/);
@@ -109,7 +144,7 @@ test('demo skip removes a waiting row, folds today, and unskip restores it witho
   await button(waiting(dom)[0], '見送る').emit('click');
   assert.equal(waiting(dom).length, 5);
   assert.match(dom.$('feed-list').textContent, /PDF 待ち 12 本/);
-  assert.equal(waiting(dom).at(-1).descendants('h3')[0].textContent, fixture.feed[8].title);
+  assert.equal(waiting(dom).at(-1).descendants('h3')[0].textContent, fixture.feed[9].title);
   await button(card(dom), '見送る').emit('click');
   assert.match(card(dom).textContent, /見送り済み・取り消す/);
   assert.equal(card(dom).descendants('details').length, 0);
@@ -323,7 +358,7 @@ test('demo expands, collapses, refills after PDF upload, and forgets expansion o
   await dom.$('back-list').emit('click');
   assert.match(list.textContent, /PDF 待ち 12 本/);
   assert.equal(waiting(dom).length, 5);
-  assert.equal(waiting(dom).at(-1).descendants('h3')[0].textContent, fixture.feed[8].title);
+  assert.equal(waiting(dom).at(-1).descendants('h3')[0].textContent, fixture.feed[9].title);
   await button(list, '残り 7 本を表示').emit('click');
   app.dispose();
   const reload = makeDOM('?demo=1', dom.storage);

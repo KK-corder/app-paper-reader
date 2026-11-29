@@ -53,16 +53,19 @@ export function renderFeed(document, container, items, { today, days, onOpen, on
       }
     }
   }
-  const previousAbstract = container.querySelector?.('details');
-  const abstractOpen = container.getAttribute('data-current') === items[0]?.key && previousAbstract?.open;
-  container.setAttribute('data-current', items[0]?.key || '');
+  const openAbstracts = new Set(Array.from(container.children)
+    .filter(card => card.querySelector('details')?.open)
+    .map(card => card.getAttribute('data-current')));
   container.hidden = !items.length;
   container.replaceChildren();
   if (!items.length) return;
-  const current = items[0]?.served === today ? items[0] : null;
-  if (current) {
-    container.append(el('h2', '今日の一本'));
+  const currentItems = items.filter(item => item.served === today);
+  for (const [index, current] of currentItems.entries()) {
+    const heading = currentItems.length === 1 ? '今日の一本'
+      : ['行きの一本', '帰りの一本'][index] || `今日の${index + 1}本目`;
+    container.append(el('h2', heading));
     const card = el('article', undefined, 'feed-card');
+    card.setAttribute('data-current', current.key);
     if (current.title) card.append(el('h3', current.title));
     if (current.skipped && !current.pdf) {
       card.append(el('span', '見送り済み・', 'muted'), button('取り消す', () => onSkip(current, 'unskip')));
@@ -74,7 +77,7 @@ export function renderFeed(document, container, items, { today, days, onOpen, on
       }
       if (current.abstract) {
         const abstract = el('details');
-        abstract.open = !!abstractOpen;
+        abstract.open = openAbstracts.has(current.key);
         abstract.append(el('summary', 'アブストラクト'), el('p', current.abstract));
         card.append(abstract);
       }

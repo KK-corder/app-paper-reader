@@ -130,6 +130,9 @@ def main():
     feed[1]['oa_pdf'] = './demo/reader-demo.pdf'
     feed[3]['pdf'] = {'name': 'reader-demo.pdf', 'drive_id': None}
     feed[4]['skipped'] = True
+    feed.insert(1, dict(feed_base, key='demo-feed-return', served=feed[0]['served'],
+                        title='帰りの架空の月のしおり', pdf_name='帰りの架空の月のしおり.pdf',
+                        oa_pdf='./demo/reader-demo.pdf'))
     (demo / 'papers.json').write_text(json.dumps({'generated': '2026-10-24T12:00:00+09:00', 'today': 'demo-read', 'papers': papers, 'feed': feed}, ensure_ascii=False, indent=2) + '\n')
     icons = ROOT / 'icons'
     icons.mkdir(exist_ok=True)

@@ -15,7 +15,11 @@ export function normalizeFeed(value) {
 }
 
 export function demoFeedDates(data, time = Date.now()) {
-  return { ...data, feed: (data.feed || []).map((item, index) => ({ ...item, served: japanDay(time - index * DAY) })) };
+  const firstDay = Date.parse(data.feed?.[0]?.served);
+  return { ...data, feed: (data.feed || []).map((item, index) => {
+    const offset = firstDay - Date.parse(item.served);
+    return { ...item, served: japanDay(time - (Number.isFinite(offset) ? offset : index * DAY)) };
+  }) };
 }
 
 export function validFeedEvent(event) {
