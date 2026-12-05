@@ -7,6 +7,8 @@
 
 ## 🔴 次にやる
 
+- [ ] （Claude）12/5 の読了の同期の直し（WorkSpace `f259d40`）が効いたか、`~/Library/Logs/paper-reader-sync.log` に `Resource deadlock` が出なくなったかを次の Dev のセッションで見る。出ていなければ完了
+- [ ] （本人と Claude）同期が何日も読めないとき、どう知らせるかを決める（朝の報告に 1 行・Mac の通知など）。決まったらブリーフ
 - [x] ~~要件を決める~~ → `/Users/kakeru/Dev/_system/docs/20261024-論文リーダー要件.md`（WorkSpace 側の Claude が 10/24 に書いた）
 - [x] ~~段階1を Codex に作らせてレビューする（`docs/briefs/20261024-01-stage1-reader.md`）~~ → 2026-10-24 修正なしで通過（テスト 21 件。デモで横長 844×390・縦長のスクロール・ドラッグ・ピンチ・ページの記憶・BibTeX のコピーを Chrome で確認。報告 `docs/reports/20261024-stage1.md`）
 
