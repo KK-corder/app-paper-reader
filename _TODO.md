@@ -1,12 +1,14 @@
 # PaperReader TODO
 
-最終更新: 2026-10-30
+最終更新: 2026-12-06
 
 書き方: 1項目＝1つの具体的な行動（何を・どこで・どこまでやれば完了か）。期限があれば日付を入れる。
 完了したら削除せず `- [x] ~~項目~~ → 結果` にする。Codex に委任する項目には、ブリーフのパスを添える。
 
 ## 🔴 次にやる
 
+- [ ] （Claude）12/7 以降: 本物の `survey/_reader/papers.json` の `feed` の今日の 2 件の `ja` が `\n` で 3 文に分かれているかを見て、アプリ（Chrome）で 3 行で出るかを確かめ、WorkSpace の受け箱に結果を置く（依頼 `_system/inbox/2026-12-06_WorkSpaceからの依頼_論文リーダーの3行を表示で確かめる.md`。改行は `.feed-list p` の `pre-wrap` で出る見込み）
+- [ ] （Claude）2027-01-04 ごろ: 初めて `#2` の付いた今日の一本が出たら、見送り・PDF を入れる記録が `feed_log.json` に `#2` のまま届くかを見る（12/6 に見本の key 全部に `#2` を付けてテスト 99 件が通った）
 - [ ] （Claude）12/5 の読了の同期の直し（WorkSpace `f259d40`）が効いたか、`~/Library/Logs/paper-reader-sync.log` に `Resource deadlock` が出なくなったかを次の Dev のセッションで見る。出ていなければ完了
 - [x] ~~（本人と Claude）同期が何日も読めないとき、どう知らせるかを決める~~ → 2026-12-05 本人「WorkSpace の朝のコマンドで」。`/ws-morning` の Gate 1 に足した（WorkSpace `0584d1f`）
 - [x] ~~要件を決める~~ → `/Users/kakeru/Dev/_system/docs/20261024-論文リーダー要件.md`（WorkSpace 側の Claude が 10/24 に書いた）
