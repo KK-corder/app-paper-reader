@@ -77,7 +77,9 @@ export class PdfViewer {
         standardFontDataUrl: new URL('standard_fonts/', vendor).href,
         isEvalSupported: false,
       };
-      if (full) options.data = await downloadPdf(source, this.onProgress, controller.signal, this.fetcher);
+      // source.load: Apps Script から丸ごと受け取る（範囲を区切った読み込みはしない）
+      if (source.load) options.data = await source.load(this.onProgress, controller.signal);
+      else if (full) options.data = await downloadPdf(source, this.onProgress, controller.signal, this.fetcher);
       else Object.assign(options, { url: source.url, httpHeaders: source.headers, disableAutoFetch: true, disableStream: true });
       if (generation !== this.generation) return;
       task = pdfjs.getDocument(options);
@@ -117,7 +119,7 @@ export class PdfViewer {
     } catch (error) {
       if (task && task !== this.documentTask) { this.tasks.delete(task); await task.destroy().catch(() => {}); }
       if (generation !== this.generation) return;
-      if (!full && canRetry(error)) {
+      if (!full && !source.load && canRetry(error)) {
         this.onProgress({ retry: true });
         return this.open(source, page, true, preserve);
       }
@@ -229,7 +231,7 @@ export class PdfViewer {
       }
     } catch (error) {
       if (generation === this.generation) {
-        if (!this.full && canRetry(error)) {
+        if (!this.full && !this.source?.load && canRetry(error)) {
           this.onProgress({ retry: true });
           await this.open(this.source, currentPage(this.tops, this.scroller.scrollTop, this.scroller.clientHeight), true, true);
         } else { this.onError(error); this.renderFailed = true; }

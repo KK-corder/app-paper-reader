@@ -1,4 +1,3 @@
-export const WRITE_PERMISSION_MESSAGE = '読了を記録するには、もう一度ログインして書き込みを許可してください';
 
 export function createReading(store, drive, { demo = false, onChange = () => {}, onError = () => {}, now = Date.now } = {}) {
   const state = store.state.reading;
@@ -39,20 +38,16 @@ export function createReading(store, drive, { demo = false, onChange = () => {},
     onError('');
     while (state.pending.length) {
       const entry = state.pending[0];
-      if (entry.path !== store.state.settings.path) {
-        onError('未送信の記録を送るには、設定の survey フォルダの道筋を記録時のものに戻してください。');
-        break;
-      }
       try {
         await drive.appendReading(entry.event);
         state.pending.shift();
         if (!store.save()) {
           state.pending.unshift(entry);
-          throw new Error('送信済みの記録を端末に保存できません。次回、ドライブの記録を確認して再試行します。');
+          throw new Error('送信済みの記録を端末に保存できません。次回、送り直します（同じ記録は二重になりません）。');
         }
         onChange();
       } catch (error) {
-        onError(error.status === 403 ? WRITE_PERMISSION_MESSAGE : error.status === 401 ? '読了の記録は端末に残っています。もう一度ログインしてください。' : error.message || '読了の記録を送信できません。通信が戻ったときに再試行します。', error);
+        onError(error.status === 401 ? '読了の記録は端末に残っています。合言葉つきのリンクを開き直してください。' : error.message || '読了の記録を送信できません。通信が戻ったときに再試行します。', error);
         break;
       }
     }

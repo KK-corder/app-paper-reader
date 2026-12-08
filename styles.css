@@ -20,9 +20,8 @@ h2 { font-size: 18px; }
 .toolbar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: #fff; flex-shrink: 0; min-height: 56px; }
 .toolbar-actions { display: flex; gap: 8px; margin-left: auto; }
 .toolbar > .open-settings { margin-left: auto; }
-#notice, #session-banner { padding: 6px 12px; background: #fff2cd; flex-shrink: 0; font-size: 13px; }
-#session-banner { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-#session-banner button { min-height: 32px; font-size: 14px; padding: 3px 10px; }
+#notice, #key-banner { padding: 6px 12px; background: #fff2cd; flex-shrink: 0; font-size: 13px; }
+#key-banner { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .welcome { overflow-y: auto; max-width: 600px; margin: auto; padding: 24px; line-height: 1.7; }
 .welcome button { margin-bottom: 20px; }
 .eyebrow { color: var(--accent); font-size: 13px; font-weight: 600; }
@@ -38,6 +37,7 @@ h2 { font-size: 18px; }
 .tag-filters button { flex: 0 0 auto; min-height: 36px; white-space: nowrap; padding: 4px 10px; font-size: 14px; }
 #status-filters [aria-pressed="true"], .tag-filters [aria-pressed="true"] { background: var(--accent); color: white; border-color: var(--accent); }
 #generated { overflow-wrap: anywhere; min-width: 0; }
+#snapshot-age { color: #8a5a00; }
 label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px; }
 input, select { width: 100%; padding: 10px; min-height: 44px; }
 .list-caption { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; }

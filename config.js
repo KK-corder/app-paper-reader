@@ -1,1 +1,2 @@
-export const CLIENT_ID = '695225605209-17opdjh8hinsmdd0ic36qqpmi234gvpq.apps.googleusercontent.com';
+// Apps Script のウェブアプリの URL（本人が公開したあと Claude が入れる）。空なら「設定の途中です」と出す
+export const APPS_SCRIPT_URL = '';

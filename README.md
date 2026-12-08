@@ -14,12 +14,12 @@ iPhone で PDF と要約を並べて論文を読む PWA
 ## 何か
 
 本人が iPhone を横に持ち、左で論文の PDF を、右で要約と基本情報（Notion の論文 DB に載せているもの）を見ながら読むための PWA。App Store には出さず、Safari でホーム画面に追加して使う。
-データは Mac が毎朝 Google ドライブに書き出す `survey/_reader/papers.json` と、`survey/` の PDF を、本人の Google アカウントで Drive API から読む。PDF の追加と読了・フィードの記録だけを書き込む。サーバーは置かない。
+データは Mac が毎朝 Google ドライブに書き出す `survey/_reader/papers.json` と、`survey/` の PDF を、本人の Google アカウントで動く Apps Script（`gas/Code.gs`）を通して読む（アプリは合言葉つきで頼み、Google のログインは要らない）。PDF の追加と読了・フィード・コメントの記録だけを書き込む。ほかのサーバーは置かない。
 要件は `/Users/kakeru/Dev/_system/docs/20261024-論文リーダー要件.md`。段階2で今日の一本と PDF を入れる流れを追加。
 
 ## 使い方
 
-iPhone の Safari で https://kk-corder.github.io/app-paper-reader/ を開き、共有 →「ホーム画面に追加」。ホーム画面のアイコンから開いて「Google でログイン」。ログインから戻ってこられないときは、設定でログインの方式を変えるか、Safari のタブのまま使う。
+iPhone の Safari で https://kk-corder.github.io/app-paper-reader/ を開き、共有 →「ホーム画面に追加」。はじめに、合言葉つきのリンク（`…/app-paper-reader/#key=<合言葉>`）を 1 回開く（作り方は `docs/setup-apps-script.md`）。以後はログインなしで、前回の中身がすぐ出て、裏で新しい中身に替わる。
 
 架空の論文のデモ: https://kk-corder.github.io/app-paper-reader/?demo=1
 

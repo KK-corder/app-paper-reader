@@ -84,9 +84,9 @@ export function canvasScale(width, height, deviceRatio) {
 }
 
 export function errorMessage(error) {
-  if (error?.status === 401 || error?.code === 'login') return 'ログインの期限が切れました。もう一度ログインしてください。';
-  if (error?.status === 404) return '見つかりません。フォルダの道筋やファイル名を確認してください。';
-  if (error?.status === 403) return '読み取りが許可されていません。Google アカウントと共有設定を確認してください。';
+  if (error?.status === 401) return '合言葉つきのリンクを開き直してください';
+  if (error?.status === 404) return '見つかりません。ファイル名を確認してください。';
+  if (error?.status === 403) return 'survey フォルダの外のファイルは読めません。';
   if (error?.name === 'InvalidPDFException' || error?.name === 'PasswordException') return '読めない PDF です（破損またはパスワード保護）。';
   return error?.message || '読み込めませんでした。通信を確認して再試行してください。';
 }

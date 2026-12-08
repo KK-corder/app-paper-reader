@@ -115,23 +115,17 @@ export function createFeed(store, drive, { demo = false, onChange = () => {}, on
     onError('');
     while (state.pending.length) {
       const entry = state.pending[0];
-      if (entry.path !== store.state.settings.path) {
-        onError('未送信の記録を送るには、設定の survey フォルダの道筋を記録時のものに戻してください。');
-        break;
-      }
       try {
         await drive.appendFeed(entry.event);
         mergeRemote([entry.event], entry.path);
         state.pending.shift();
         if (!store.save()) {
           state.pending.unshift(entry);
-          throw new Error('送信済みの記録を端末に保存できません。次回、ドライブの記録を確認して再試行します。');
+          throw new Error('送信済みの記録を端末に保存できません。次回、送り直します（同じ記録は二重になりません）。');
         }
         onChange();
       } catch (error) {
-        onError(error.status === 401 ? 'フィードの記録は端末に残っています。もう一度ログインしてください。'
-          : error.status === 403 ? 'フィードの記録は端末に残っています。もう一度ログインして書き込みを許可してください。'
-          : error.message || 'フィードの記録を送信できません。通信が戻ったときに再試行します。', error);
+        onError(error.status === 401 ? 'フィードの記録は端末に残っています。合言葉つきのリンクを開き直してください。' : error.message || 'フィードの記録を送信できません。通信が戻ったときに再試行します。', error);
         break;
       }
     }

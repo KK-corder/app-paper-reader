@@ -5,44 +5,43 @@ import { createStore, STORAGE_KEY } from '../js/storage.mjs';
 import { normalizeLibrary } from '../js/core.mjs';
 import { acquisitionURL, createFeed, demoFeedDates, japanDay, pdfDays } from '../js/feed.mjs';
 import { feedDrive } from './support/feed-drive.mjs';
-import { savedSession, surveyPath } from './support/reading-drive.mjs';
+import { savedKey, SCRIPT_URL } from './support/apps-script.mjs';
 
 const now = Date.parse('2026-10-28T08:00:00+09:00');
 const pdf = new Blob(['%PDF-1.7\nfictional bytes'], { type: 'application/pdf' });
 const item = { key: 'fictional', pdf_name: "fictional author's\\paper.pdf", skipped: false, pdf: null };
 const pdfEvent = (at, key = 'fictional') => ({ key, action: 'pdf', at, name: item.pdf_name, drive_id: 'uploaded-id' });
 function setup(server = feedDrive(), options = {}) {
-  const values = new Map([[STORAGE_KEY, JSON.stringify(savedSession())]]);
+  const values = new Map([[STORAGE_KEY, JSON.stringify(savedKey())]]);
   const storage = { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) };
   const store = createStore(storage);
   const errors = [];
   let expired = 0;
-  const drive = new Drive(store, () => expired++, server.fetcher);
+  const drive = new Drive(store, { url: SCRIPT_URL, onBadKey: () => expired++, fetcher: server.fetcher });
   const feed = createFeed(store, drive, { now: () => now, onError: message => errors.push(message), ...options });
   return { store, storage, values, drive, feed, server, errors, expired: () => expired };
 }
-const writes = server => server.requests.filter(r => r.options.method);
+const writes = server => server.requests.filter(r => ['append', 'putPdf'].includes(r.op));
 
-test('resumable POST metadata and PUT send the exact selected Blob; repeat and concurrent calls reuse an existing direct-child PDF', async () => {
+test('the selected PDF is sent once as base64 to survey; repeat and concurrent calls reuse the same-name PDF', async () => {
   const { drive, server } = setup();
   const results = await Promise.all([drive.putFeedPdf(item, pdf), drive.putFeedPdf(item, pdf)]);
   assert.deepEqual(results, [{ name: item.pdf_name, drive_id: 'uploaded-id' }, { name: item.pdf_name, drive_id: 'uploaded-id' }]);
   const sent = writes(server);
-  assert.equal(sent.length, 2);
-  assert.deepEqual(JSON.parse(sent[0].options.body), { name: item.pdf_name, parents: ['survey-id'], mimeType: 'application/pdf' });
-  assert.equal(sent[0].options.headers['X-Upload-Content-Length'], String(pdf.size));
-  assert.equal(sent[1].options.body, pdf);
-  assert.equal(sent[1].options.method, 'PUT');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].op, 'putPdf');
+  assert.equal(sent[0].name, item.pdf_name);
+  assert.equal(Buffer.from(sent[0].data, 'base64').toString(), '%PDF-1.7\nfictional bytes');
+  assert.deepEqual(server.pdfNames(), [item.pdf_name]);
   assert.equal((await drive.putFeedPdf(item, pdf)).drive_id, 'uploaded-id');
-  assert.equal(writes(server).length, 2);
-  assert.match(server.requests[0].url.searchParams.get('q'), /^'survey-id' in parents and trashed = false/);
+  assert.equal(server.pdfNames().length, 1);
 });
 
-test('existing same-name PDFs return the first ID with no upload, and invalid signatures send no request', async () => {
+test('existing same-name PDFs return their ID without a new file, and invalid signatures or names send no request', async () => {
   const { drive, server } = setup();
   server.pdfs.set(item.pdf_name, 'existing-id');
   assert.equal((await drive.putFeedPdf(item, pdf)).drive_id, 'existing-id');
-  assert.equal(writes(server).length, 0);
+  assert.deepEqual(server.pdfNames(), [item.pdf_name]);
   server.requests.length = 0;
   for (const file of [new Blob(['fake'], { type: 'application/pdf' }), new Blob([' %PDF-']), new Blob([])]) {
     await assert.rejects(drive.putFeedPdf(item, file), /PDF ではないようです/);
@@ -51,41 +50,37 @@ test('existing same-name PDFs return the first ID with no upload, and invalid si
   assert.equal(server.requests.length, 0);
 });
 
-test('upload failures keep their status, session expiry is reported, and foreign resumable locations are never used', async () => {
-  for (const status of [403, 404, 401]) {
+test('upload failures keep their kind, a wrong key is reported, and a PDF over 30MB is refused before sending', async () => {
+  for (const [failure, status] of [['not-allowed', 403], ['not-found', 404], ['too-large', 413], ['bad-key', 401], [500, 500]]) {
     const { drive, server, expired } = setup();
-    server.uploadFailure = status;
+    server.uploadFailure = failure;
     await assert.rejects(drive.putFeedPdf(item, pdf), error => error.status === status);
-    assert.equal(expired(), status === 401 ? 1 : 0);
+    assert.equal(expired(), failure === 'bad-key' ? 1 : 0);
     assert.equal(writes(server).length, 1);
+    assert.deepEqual(server.pdfNames(), []);
   }
   const { drive, server } = setup();
-  const fetcher = server.fetcher;
-  drive.fetcher = async function (url, options) {
-    assert.equal(this, undefined);
-    const result = await fetcher(url, options);
-    if (options.method === 'POST') result.headers.set('Location', 'https://example.invalid/upload');
-    return result;
-  };
-  await assert.rejects(drive.putFeedPdf(item, pdf), /アップロード先/);
-  assert.equal(writes(server).length, 1);
+  const huge = { size: 30 * 1024 * 1024 + 1, slice: () => new Blob(['%PDF-']), arrayBuffer: () => assert.fail('must not read a huge PDF') };
+  await assert.rejects(drive.putFeedPdf(item, huge), error => error.status === 413 && /30MB/.test(error.message));
+  assert.equal(server.requests.length, 0);
 });
 
-test('feed log creation then PATCH preserves all old rows and fields; retries do not duplicate successful writes', async () => {
+test('feed log creation then append preserves all old rows and fields; retries do not duplicate successful writes', async () => {
   const { feed, drive, server } = setup();
   assert.deepEqual(await drive.feedLog(), []);
   feed.record(item.key, 'skip');
   await feed.flush();
   const first = structuredClone(server.log.events[0]);
-  server.log.extra = { preserve: true };
-  server.log.events[0].extra = 'preserve';
+  const edited = server.log;
+  edited.extra = { preserve: true };
+  edited.events[0].extra = 'preserve';
+  server.log = edited;
   feed.record(item.key, 'unskip');
   await feed.flush();
   assert.equal(server.log.events.length, 2);
   assert.deepEqual(server.log.events[0], { ...first, extra: 'preserve' });
   assert.deepEqual(server.log.extra, { preserve: true });
-  assert.equal(writes(server)[1].url.pathname, '/upload/drive/v3/files/feed-log-id');
-  assert.equal(writes(server)[1].options.method, 'PATCH');
+  assert.deepEqual(writes(server).map(r => [r.op, r.name]), [['append', 'feed_log.json'], ['append', 'feed_log.json']]);
   server.lostResponse = true;
   feed.record(item.key, 'pdf', { name: item.pdf_name, drive_id: 'uploaded-id' });
   await feed.flush();
@@ -93,21 +88,19 @@ test('feed log creation then PATCH preserves all old rows and fields; retries do
   await feed.flush();
   assert.equal(feed.pendingCount(), 0);
   assert.equal(server.log.events.length, 3);
-  assert.equal(writes(server).length, 3);
+  assert.equal(writes(server).length, 4);
   assert.deepEqual(await drive.feedLog(), server.log.events);
 });
 
 test('corrupt JSON, invalid events, or missing events are never overwritten', async () => {
-  for (const log of [{ unexpected: 'keep' }, { events: [null] }, { events: 'bad' }, { events: [] }]) {
+  for (const text of ['{"unexpected":"keep"}', '{"events":[null]}', '{"events":"bad"}', '{not json']) {
     const { server, feed, errors } = setup();
-    server.log = structuredClone(log);
-    server.invalidJSON = Array.isArray(log.events) && !log.events.length;
+    server.writeText('feed_log.json', text);
     feed.record('fictional', 'skip');
     await feed.flush();
     assert.equal(feed.pendingCount(), 1);
-    assert.match(errors.at(-1), /feed_log.json.*上書きせず/);
-    assert.equal(writes(server).length, 0);
-    assert.deepEqual(server.log, log);
+    assert.match(errors.at(-1), /壊れているため、上書きせず/);
+    assert.equal(server.writes('feed_log.json'), 0);
   }
 });
 
@@ -176,14 +169,13 @@ test('unsent overrides survive matching or two-day-newer exports and latest unsk
   assert.equal(store.state.feed.pending.length, 3);
 });
 
-test('scope changes cannot send queued records elsewhere, demo is isolated, and local save failure rolls back', async () => {
-  const { feed, store, storage, server, values } = setup();
+test('scope changes hide overrides from another folder, demo is isolated, and local save failure rolls back', async () => {
+  const { feed, store, storage, values } = setup();
   feed.record(item.key, 'skip');
+  const path = store.state.settings.path;
   store.state.settings.path = 'other/survey';
-  await feed.flush();
-  assert.equal(server.requests.length, 0);
   assert.equal(feed.item(item, '').skipped, false);
-  store.state.settings.path = surveyPath;
+  store.state.settings.path = path;
   const demo = createFeed(store, {}, { demo: true, now: () => now });
   demo.record(item.key, 'pdf', { name: item.pdf_name, drive_id: 'demo:fictional' });
   await demo.flush();

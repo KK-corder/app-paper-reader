@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { startApp } from '../js/app.mjs';
+import { SCRIPT_URL, TEST_KEY } from './support/apps-script.mjs';
 import { makeDOM } from './support/dom.mjs';
 import { readingDrive, savedSession } from './support/reading-drive.mjs';
-import { webcrypto } from 'node:crypto';
 
 class Viewer {
   constructor(scroller, pages, callbacks) { this.callbacks = callbacks; this.zoom = 1; this.calls = []; }
@@ -95,26 +95,93 @@ test('demo flow: list, filters, open, tabs, DOI, copy, split limits, sheet, pers
   assert.equal(settings.length, 2);
 });
 
-test('empty client ID starts without network or failure; settings save and clear work', async () => {
+test('without the Apps Script URL or the key, the start screen says what to do and nothing is sent; settings clear works', async () => {
   const dom = makeDOM('');
-  const app = await startApp({ ...dom, Viewer, clientId: '', fetcher: () => { throw new Error('unexpected network'); } });
+  let app = await startApp({ ...dom, Viewer, scriptUrl: '', fetcher: () => { throw new Error('unexpected network'); } });
   const { $ } = dom;
-  assert.equal($('login-view').hidden, false);
-  assert.equal($('login-message').textContent, 'config.js にクライアント ID を入れる');
-  assert.equal($('login-button').disabled, true);
+  assert.equal($('start-view').hidden, false);
+  assert.equal($('start-message').textContent, '設定の途中です');
   await dom.settings[0].emit('click');
-  $('survey-path').value = ' University / test / survey ';
-  $('login-method').value = 'popup';
-  await $('settings-form').emit('submit');
-  assert.deepEqual(app.store.state.settings, { path: 'University/test/survey', method: 'popup' });
-  assert.equal(dom.document.head.children.length, 0);
+  assert.equal($('connection-state').textContent, '設定の途中です');
   app.store.setPage('paper', 7);
   app.store.state.panelWidth = 70;
   await $('clear-reading').emit('click');
   assert.equal(app.store.page('paper'), 1);
   assert.equal(app.store.state.panelWidth, 50);
-  assert.equal(app.store.state.settings.method, 'popup');
   assert.deepEqual([...dom.storage.keys()], ['paper-reader-v1']);
+  app.dispose();
+  const nokey = makeDOM('');
+  app = await startApp({ ...nokey, Viewer, scriptUrl: SCRIPT_URL, fetcher: () => { throw new Error('unexpected network'); } });
+  assert.equal(nokey.$('start-view').hidden, false);
+  assert.equal(nokey.$('start-message').textContent, '合言葉つきのリンクを開き直してください');
+  assert.equal(nokey.document.head.children.length, 0, 'no Google sign-in script');
+  app.dispose();
+});
+
+test('opening the key link once saves the key, removes it from the URL and history, and loads without any sign-in', async () => {
+  const dom = makeDOM('');
+  dom.window.location.hash = '#key=' + encodeURIComponent(TEST_KEY);
+  const replaced = [];
+  dom.window.history.replaceState = (...args) => replaced.push(args[2]);
+  const server = readingDrive(realLibrary());
+  const app = await startApp({ ...dom, Viewer, scriptUrl: SCRIPT_URL, fetcher: server.fetcher });
+  assert.deepEqual(replaced, ['/PaperReader/']);
+  assert.equal(app.store.state.key, TEST_KEY);
+  assert.equal(dom.$('list-view').hidden, false);
+  assert.equal(dom.$('paper-list').children.length, 1);
+  assert.deepEqual(server.requests.map(r => r.op).sort(), ['feedLog', 'library']);
+  await dom.$('paper-list').children[0].emit('click');
+  const bytes = await app.viewer.calls[0].source.load(() => {}, new AbortController().signal).catch(error => error);
+  assert.equal(bytes.status, 404, 'the PDF is fetched through the Apps Script by its Drive ID');
+  assert.equal(server.requests.at(-1).op, 'file');
+  assert.equal(server.requests.at(-1).id, 'pdf-id');
+  await dom.settings[0].emit('click');
+  assert.match(dom.$('connection-state').textContent, /合言葉は保存済み/);
+  assert.ok(!JSON.stringify([...dom.storage.values()]).includes('accessToken'));
+  app.dispose();
+});
+
+test('the last contents show before the network answers; new contents replace them; a wrong key keeps them and asks for the link', async () => {
+  const dom = makeDOM('');
+  dom.storage.set('paper-reader-v1', JSON.stringify(savedSession()));
+  const library = realLibrary();
+  const server = readingDrive(library);
+  let app = await startApp({ ...dom, Viewer, scriptUrl: SCRIPT_URL, fetcher: server.fetcher });
+  assert.equal(dom.$('snapshot-age').hidden, true);
+  const saved = app.store.state.snapshot;
+  assert.deepEqual(saved.library, library);
+  assert.ok(Number.isFinite(saved.at));
+  app.dispose();
+  // second start: the network waits; the saved contents are already on screen
+  const next = makeDOM('', dom.storage);
+  const waiting = [];
+  server.beforeRead = () => new Promise(resolve => { waiting.push(resolve); });
+  library.papers[0] = { ...library.papers[0], title_jp: '新しい和題' };
+  const starting = startApp({ ...next, Viewer, scriptUrl: SCRIPT_URL, fetcher: server.fetcher });
+  while (waiting.length < 2) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(next.$('list-view').hidden, false);
+  assert.equal(next.$('paper-list').children.length, 1);
+  assert.doesNotMatch(next.$('paper-list').textContent, /新しい和題/);
+  assert.equal(next.$('snapshot-age').hidden, false);
+  assert.match(next.$('snapshot-age').textContent, /^\d+\/\d+ \d+:\d\d の内容$/);
+  assert.equal(next.$('list-message').textContent, '新しい内容を確認中…');
+  server.beforeRead = () => { server.library = library; };
+  server.library = library;
+  for (const resolve of waiting) resolve();
+  app = await starting;
+  assert.match(next.$('paper-list').textContent, /新しい和題/);
+  assert.equal(next.$('snapshot-age').hidden, true);
+  assert.equal(app.store.state.snapshot.library.papers[0].title_jp, '新しい和題');
+  app.dispose();
+  // third start with a wrong key: the saved contents stay, the banner asks to reopen the link
+  const third = makeDOM('', dom.storage);
+  third.storage.set('paper-reader-v1', JSON.stringify({ ...JSON.parse(third.storage.get('paper-reader-v1')), key: 'wrong-key' }));
+  app = await startApp({ ...third, Viewer, scriptUrl: SCRIPT_URL, fetcher: server.fetcher });
+  assert.equal(third.$('list-view').hidden, false);
+  assert.match(third.$('paper-list').textContent, /新しい和題/);
+  assert.equal(third.$('key-banner').hidden, false);
+  assert.equal(third.$('list-message').textContent, '合言葉つきのリンクを開き直してください');
+  assert.equal(app.store.state.snapshot.library.papers[0].title_jp, '新しい和題');
   app.dispose();
 });
 
@@ -131,43 +198,22 @@ test('paper strings stay text, not HTML, and clipboard rejection is reported', a
   app.dispose();
 });
 
-test('saved valid session loads Drive without another login; expiry leaves an open paper visible', async () => {
+test('records left unsent by the old sign-in version are sent through the Apps Script; the old session is never used', async () => {
   const dom = makeDOM('');
+  const entry = { path: 'University/01_reaserch/survey', event: { id: 'demo-read', read_status: '読了', at: '2026-12-01T08:00:00+09:00' } };
   dom.storage.set('paper-reader-v1', JSON.stringify({
-    session: { accessToken: 'sample', expiresAt: Date.now() + 60000 },
-    folders: { 'University/01_reaserch/survey': { survey: 'survey-id', reader: 'reader-id' } },
+    key: TEST_KEY,
+    session: { accessToken: 'old-sample', expiresAt: Date.now() + 60000 }, pendingLogin: { state: 'x', createdAt: 1 },
+    settings: { method: 'popup', path: 'University/01_reaserch/survey' }, folders: { 'University/01_reaserch/survey': { survey: 's', reader: 'r' } },
+    reading: { pending: [entry] }, pages: { 'demo-read': 4 },
   }));
-  let reads = 0;
-  const app = await startApp({ ...dom, Viewer, fetcher: async (input, options) => {
-    reads++;
-    assert.equal(options.headers.Authorization, 'Bearer sample');
-    const url = new URL(input);
-    assert.equal(url.origin, 'https://www.googleapis.com');
-    if (url.searchParams.get('q')?.endsWith("name = 'feed_log.json'")) return { ok: true, json: async () => ({ files: [] }) };
-    return { ok: true, json: async () => url.searchParams.has('alt') ? { papers: [{ ...fixture.papers[2], pdf: { name: 'demo.pdf', drive_id: 'pdf-id' } }] } : { files: [{ id: 'json-id' }] } };
-  } });
-  assert.equal(reads, 3);
-  assert.equal(dom.$('list-view').hidden, false);
-  await dom.$('paper-list').children[0].emit('click');
-  assert.equal(app.viewer.calls[0].source.headers.Authorization, 'Bearer sample');
-  const summary = dom.$('summary-content').textContent;
-  app.store.state.session.expiresAt = 1;
-  await dom.document.emit('visibilitychange');
-  assert.equal(dom.$('session-banner').hidden, false);
-  assert.equal(dom.$('reader-view').hidden, false);
-  assert.equal(dom.$('summary-content').textContent, summary);
-  assert.equal(dom.$('page-counter').textContent, '1 / 12');
-  assert.equal(app.store.state.session, null);
-  app.dispose();
-});
-
-test('an expired saved session is discarded at startup without redirect or network', async () => {
-  const dom = makeDOM('');
-  dom.storage.set('paper-reader-v1', JSON.stringify({ session: { accessToken: 'expired-sample', expiresAt: 1 } }));
-  const app = await startApp({ ...dom, Viewer, fetcher: () => { throw new Error('expired session must not fetch'); } });
-  assert.equal(app.store.state.session, null);
-  assert.equal(dom.$('login-view').hidden, false);
-  assert.equal(dom.$('session-banner').hidden, false);
+  const server = readingDrive(realLibrary());
+  const app = await startApp({ ...dom, Viewer, scriptUrl: SCRIPT_URL, fetcher: server.fetcher });
+  assert.deepEqual(server.log.events, [entry.event]);
+  assert.equal(app.store.state.reading.pending.length, 0);
+  assert.equal(app.store.page('demo-read'), 4);
+  const stored = dom.storage.get('paper-reader-v1');
+  assert.ok(!stored.includes('old-sample') && !stored.includes('pendingLogin') && !stored.includes('folders'));
   app.dispose();
 });
 
@@ -203,80 +249,33 @@ function realLibrary() {
   return { generated: '2026-01-01T00:00:00+09:00', papers: [{ ...fixture.papers[2], pdf: { name: 'demo.pdf', drive_id: 'pdf-id' } }] };
 }
 
-test('403 shows permission guidance and pending count; popup login asks both scopes and retries without losing paper/page; online retries network failure', async () => {
+test('a wrong key keeps the read change on the device, shows the banner and pending count; online retries after the link is reopened', async () => {
   const dom = makeDOM('');
-  const saved = savedSession();
-  saved.settings = { method: 'popup', path: 'University/01_reaserch/survey' };
-  dom.storage.set('paper-reader-v1', JSON.stringify(saved));
-  let popupOptions;
-  let requested = 0;
-  dom.window.google = { accounts: { oauth2: { initTokenClient(options) {
-    popupOptions = options;
-    return { requestAccessToken() { requested++; } };
-  } } } };
+  dom.storage.set('paper-reader-v1', JSON.stringify(savedSession()));
   const server = readingDrive(realLibrary());
-  const app = await startApp({ ...dom, Viewer, fetcher: server.fetcher, clientId: 'test-client' });
-  assert.deepEqual(popupOptions.scope.split(' '), ['https://www.googleapis.com/auth/drive.readonly', 'https://www.googleapis.com/auth/drive.file']);
+  const app = await startApp({ ...dom, Viewer, scriptUrl: SCRIPT_URL, fetcher: server.fetcher });
   await dom.$('paper-list').children[0].emit('click');
   app.viewer.callbacks.onPage(7, 12);
-  server.failure = 403;
+  server.failure = 'bad-key';
   await dom.$('read-toggle').emit('click');
   assert.equal(detailStatus(dom), '読了');
-  assert.equal(dom.$('session-banner').hidden, false);
-  assert.equal(requested, 0, 'never initiate login without a user click');
-  assert.match(dom.$('notice').textContent, /読了を記録するには、もう一度ログインして書き込みを許可してください/);
+  assert.equal(dom.$('key-banner').hidden, false);
+  assert.match(dom.$('notice').textContent, /読了の記録は端末に残っています。合言葉つきのリンクを開き直してください/);
+  assert.equal(dom.$('reader-view').hidden, false, 'the open paper stays');
   await dom.settings[0].emit('click');
   assert.equal(dom.$('reading-pending').textContent, '未送信の記録: 1 件');
-  assert.match(dom.$('reading-error').textContent, /書き込みを許可/);
-  await dom.$('settings-login').emit('click');
-  assert.equal(requested, 1);
   server.failure = null;
-  await popupOptions.callback({ access_token: 'new-sample', expires_in: 3600 });
+  await dom.window.emit('online');
   assert.equal(dom.$('reading-pending').textContent, '');
-  assert.equal(dom.$('reading-error').textContent, '');
-  assert.equal(app.store.state.reading.pending.length, 0);
   assert.equal(server.log.events.length, 1);
-  assert.equal(app.viewer.calls.at(-1).page, 7);
   await dom.$('settings-back').emit('click');
-  assert.equal(dom.$('reader-view').hidden, false);
   assert.equal(dom.$('page-counter').textContent, '7 / 12');
   server.failure = new TypeError('offline');
   await dom.$('read-toggle').emit('click');
   assert.equal(app.store.state.reading.pending.length, 1);
-  assert.equal(detailStatus(dom), '未読');
   server.failure = null;
   await dom.window.emit('online');
-  assert.equal(app.store.state.reading.pending.length, 0);
   assert.deepEqual(server.log.events.map(e => e.read_status), ['読了', '未読']);
-  app.dispose();
-});
-
-test('redirect login requests both scopes, restores the open paper/page and sends pending records on startup', async () => {
-  const dom = makeDOM('');
-  dom.storage.set('paper-reader-v1', JSON.stringify(savedSession()));
-  dom.window.crypto = webcrypto;
-  let assigned;
-  dom.window.location.assign = url => { assigned = new URL(url); };
-  const server = readingDrive(realLibrary());
-  let app = await startApp({ ...dom, Viewer, fetcher: server.fetcher, clientId: 'test-client' });
-  await dom.$('paper-list').children[0].emit('click');
-  app.viewer.callbacks.onPage(7, 12);
-  server.failure = 403;
-  await dom.$('read-toggle').emit('click');
-  await dom.$('session-login').emit('click');
-  assert.deepEqual(assigned.searchParams.get('scope').split(' '), ['https://www.googleapis.com/auth/drive.readonly', 'https://www.googleapis.com/auth/drive.file']);
-  const state = assigned.searchParams.get('state');
-  app.dispose();
-  const reloaded = makeDOM('', dom.storage);
-  reloaded.window.location.hash = `#access_token=new-sample&token_type=Bearer&expires_in=3600&state=${state}`;
-  server.failure = null;
-  app = await startApp({ ...reloaded, Viewer, fetcher: server.fetcher, clientId: 'test-client' });
-  assert.equal(reloaded.$('reader-view').hidden, false);
-  assert.equal(reloaded.$('reader-title').textContent, realLibrary().papers[0].title);
-  assert.equal(reloaded.$('page-counter').textContent, '7 / 12');
-  assert.equal(reloaded.$('read-toggle').textContent, '未読に戻す');
-  assert.equal(app.store.state.reading.pending.length, 0);
-  assert.equal(server.log.events.length, 1);
   app.dispose();
 });
 
@@ -286,11 +285,11 @@ test('app startup resends saved pending events; a corrupt log stays untouched an
   dom.storage.set('paper-reader-v1', JSON.stringify(savedSession({ reading: { pending: [entry] } })));
   const server = readingDrive(realLibrary(), { events: [] });
   server.invalidJSON = true;
-  const app = await startApp({ ...dom, Viewer, fetcher: server.fetcher });
+  const app = await startApp({ ...dom, Viewer, scriptUrl: SCRIPT_URL, fetcher: server.fetcher });
   await dom.settings[0].emit('click');
-  assert.match(dom.$('reading-error').textContent, /reading_log.json が壊れている/);
+  assert.match(dom.$('reading-error').textContent, /壊れているため、上書きせず/);
   assert.equal(dom.$('reading-pending').textContent, '未送信の記録: 1 件');
-  assert.equal(server.requests.filter(r => r.options.method).length, 0);
+  assert.equal(server.writes('reading_log.json'), 0);
   server.invalidJSON = false;
   await dom.window.emit('online');
   assert.deepEqual(server.log.events, [entry.event]);
@@ -302,7 +301,7 @@ test('refreshed stale papers.json preserves the override until 24 hours, includi
   dom.storage.set('paper-reader-v1', JSON.stringify(savedSession()));
   const library = realLibrary();
   const server = readingDrive(library);
-  const app = await startApp({ ...dom, Viewer, fetcher: server.fetcher });
+  const app = await startApp({ ...dom, Viewer, scriptUrl: SCRIPT_URL, fetcher: server.fetcher });
   await dom.$('paper-list').children[0].emit('click');
   const summaryNode = dom.$('summary-content').children[0];
   await dom.$('read-toggle').emit('click');
@@ -524,27 +523,27 @@ test('demo authors/comments, edit/save/list/restart/delete, length guard, draft 
   assert.deepEqual([...dom.storage.keys()], ['paper-reader-v1']);
 });
 
-test('comment 403 exposes login and pending count, online retries, startup sends saved queue and matching export clears the card override', async t => {
+test('comment with a wrong key shows the banner and pending count, online retries, startup sends saved queue and matching export clears the card override', async t => {
   const dom = makeDOM('');
   dom.storage.set('paper-reader-v1', JSON.stringify(savedSession()));
   const library = realLibrary();
   const server = readingDrive(library, null, 'comment_log.json');
-  let app = await startApp({ ...dom, Viewer, fetcher: server.fetcher });
+  let app = await startApp({ ...dom, Viewer, scriptUrl: SCRIPT_URL, fetcher: server.fetcher });
   t.after(() => app.dispose());
   let $ = dom.$;
   await $('paper-list').children[0].emit('click');
-  server.failure = 403;
+  server.failure = 'bad-key';
   $('comment-editor').value = '新しいメモ';
   await $('comment-editor').emit('input');
   await $('comment-save').emit('click');
   assert.match($('paper-list').textContent, /新しいメモ/);
-  assert.match($('notice').textContent, /コメント.*もう一度ログイン.*書き込みを許可/);
-  assert.equal($('session-banner').hidden, false);
+  assert.match($('notice').textContent, /コメントの記録は端末に残っています。合言葉つきのリンクを開き直して/);
+  assert.equal($('key-banner').hidden, false);
   assert.equal($('reading-pending').textContent, '未送信の記録: 1 件');
   app.dispose();
   const reload = makeDOM('', dom.storage);
   server.failure = null;
-  app = await startApp({ ...reload, Viewer, fetcher: server.fetcher });
+  app = await startApp({ ...reload, Viewer, scriptUrl: SCRIPT_URL, fetcher: server.fetcher });
   $ = reload.$;
   assert.equal($('reading-pending').textContent, '');
   assert.deepEqual(server.log.events.map(e => e.comment), ['新しいメモ']);

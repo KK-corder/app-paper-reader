@@ -7,6 +7,7 @@ import { createFigureLoader, observeFigures } from '../js/figures.mjs';
 import { renderPaperRow, startApp } from '../js/app.mjs';
 import { Drive } from '../js/drive.mjs';
 import { makeDOM, eventually } from './support/dom.mjs';
+import { appsScript, SCRIPT_URL, TEST_KEY } from './support/apps-script.mjs';
 
 const figure = id => ({ name: `${id}.png`, drive_id: id });
 const fixture = JSON.parse(readFileSync(new URL('../demo/papers.json', import.meta.url)));
@@ -88,27 +89,22 @@ test('figure loader discards queued work on redraw and releases late blobs after
   loader.clear();
 });
 
-test('Drive figure reads are GET media with no-store and unbound fetch; no session or absent ID never requests login', async () => {
-  const store = { state: { session: { accessToken: 'test', expiresAt: Date.now() + 60000 } } };
-  const requests = [];
-  let status = 200;
-  const drive = new Drive(store, () => assert.fail('image failure must not prompt login'), async function(input, options) {
-    assert.equal(this, undefined);
-    requests.push({ input, options });
-    return { ok: status === 200, status, blob: async () => new Blob(['png']) };
-  });
+test('figure reads go through the Apps Script; failures never ask for the key link, and no key or absent ID sends nothing', async () => {
+  const server = appsScript();
+  server.addFigure('id/with space', [1, 2, 3]);
+  const store = { state: { key: TEST_KEY } };
+  const drive = new Drive(store, { url: SCRIPT_URL, onBadKey: () => assert.fail('image failure must not prompt for the key'), fetcher: server.fetcher });
   assert.ok(await drive.figureBlob(figure('id/with space')) instanceof Blob);
-  assert.equal(requests[0].input, 'https://www.googleapis.com/drive/v3/files/id%2Fwith%20space?alt=media');
-  assert.equal(requests[0].options.cache, 'no-store');
-  assert.equal(requests[0].options.headers.Authorization, 'Bearer test');
-  assert.equal(requests[0].options.method, undefined);
-  for (status of [401, 403, 404]) await assert.rejects(drive.figureBlob(figure('id')), error => error.status === status);
+  assert.deepEqual(server.requests.map(r => [r.op, r.id]), [['file', 'id/with space']]);
+  for (const [failure, status] of [[403, 403], ['not-found', 404], ['not-allowed', 403]]) {
+    server.readFailure = failure;
+    await assert.rejects(drive.figureBlob(figure('id')), error => error.status === status);
+  }
+  server.readFailure = null;
   assert.equal(await drive.figureBlob(null), null);
-  store.state.session.expiresAt = 0;
+  store.state.key = '';
   assert.equal(await drive.figureBlob(figure('id')), null);
-  store.state.session = null;
-  assert.equal(await drive.figureBlob(figure('id')), null);
-  assert.equal(requests.length, 4);
+  assert.equal(server.requests.length, 4);
 });
 
 test('rows prioritize Japanese titles, omit empty text lines, keep status/PDF hints and exclude tags/year/venue', () => {

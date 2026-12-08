@@ -1,8 +1,7 @@
-import { CLIENT_ID } from '../config.js';
+import { APPS_SCRIPT_URL } from '../config.js';
 import { clamp, errorMessage, normalizeLibrary, normalizeFilters, normalizeSort, selectPapers, tagCounts } from './core.mjs';
 import { createStore } from './storage.mjs';
-import { consumeRedirect, DRIVE_SCOPE, loadGIS, redirectURL, validSession } from './login.mjs';
-import { Drive } from './drive.mjs';
+import { Drive, KEY_MESSAGE } from './drive.mjs';
 import { createReading } from './reading.mjs';
 import { createComments, COMMENT_LIMIT, commentLength } from './comments.mjs';
 import { createFeed, demoFeedDates, feedPaper, japanDay, manualUploadMessage, validatePdf } from './feed.mjs';
@@ -86,7 +85,24 @@ export function renderInformation(document, paper, summary, details, clipboard) 
   return readStatusNode;
 }
 
-export async function startApp({ window, document, fetcher = fetch, Viewer = PdfViewer, clientId = CLIENT_ID }) {
+// 合言葉つきのリンク（#key=…）を 1 回開くと、合言葉を端末に保存し、URL から消す（履歴にも残さない）
+export function takeKey(location, history, store) {
+  const params = new URLSearchParams(location.hash.replace(/^#/, ''));
+  if (!params.has('key')) return false;
+  history.replaceState(null, '', location.pathname + location.search);
+  const key = params.get('key').trim();
+  if (!key) return false;
+  store.state.key = key;
+  store.save();
+  return true;
+}
+
+export function snapshotLabel(at) {
+  const date = new Date(at);
+  return `${date.getMonth() + 1}/${date.getDate()} ${date.getHours()}:${String(date.getMinutes()).padStart(2, '0')} の内容`;
+}
+
+export async function startApp({ window, document, fetcher = fetch, Viewer = PdfViewer, scriptUrl = APPS_SCRIPT_URL }) {
   const $ = id => document.getElementById(id);
   const el = (tag, text, cls) => element(document, tag, text, cls);
   const demo = new URLSearchParams(window.location.search).get('demo') === '1';
@@ -94,17 +110,14 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
   let storage;
   try { storage = window.localStorage; } catch { storage = { getItem: () => null, setItem: () => { throw new Error(); } }; }
   const store = createStore(storage, notify);
-  let view = 'login';
-  let previousView = 'login';
+  let view = 'start';
+  let previousView = 'start';
   let library = { papers: [], feed: [], generated: '' };
   let activePaper = null;
   let readStatusNode;
   let epoch = 0;
   let listingController;
   let pdfController;
-  let expiryTimer;
-  let popupClient;
-  let popupPreparing;
   let readingError = '';
   let commentError = '';
   let feedError = '';
@@ -114,32 +127,24 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
   const feedMessages = new Map();
   const demoPdfs = new Map();
   const pdfAvailability = new Map();
-  const sessionGood = () => validSession(store.state.session);
   const pageKey = id => `${demo ? 'demo:' : ''}${id}`;
 
   function show(name) {
     if (view === 'list') listScrollTop = $('library-scroll').scrollTop;
     view = name;
-    for (const candidate of ['login', 'list', 'reader', 'settings']) $(`${candidate}-view`).hidden = candidate !== name;
+    for (const candidate of ['start', 'list', 'reader', 'settings']) $(`${candidate}-view`).hidden = candidate !== name;
     if (name === 'reader') viewer.schedule();
     if (name === 'list') $('library-scroll').scrollTop = listScrollTop;
     else figures.disconnect();
   }
-  function loginUI(message = '') {
-    $('login-message').textContent = !clientId ? 'config.js にクライアント ID を入れる' : message;
-    $('login-button').disabled = !clientId;
-  }
-  function expired() {
+  function startUI(message) { $('start-message').textContent = message; }
+  // 合言葉がない・違うと言われた。控え・表示中の論文はそのまま残す
+  function keyProblem() {
     if (demo) return;
-    store.state.session = null;
-    store.save();
-    clearTimeout(expiryTimer);
-    $('session-banner').hidden = false;
-    loginUI('もう一度ログインしてください。');
-    if (view === 'list' || view === 'login') show('login');
+    $('key-banner').hidden = false;
     if (view === 'settings') settingsUI();
   }
-  const drive = new Drive(store, expired, fetcher);
+  const drive = new Drive(store, { url: scriptUrl, onBadKey: keyProblem, fetcher });
   const figureLoader = createFigureLoader(async (figure, signal) => {
     if (!demo) return drive.figureBlob(figure, signal);
     const response = await fetcher(new URL(`../demo/figures/${encodeURIComponent(figure.name)}`, import.meta.url), { cache: 'no-store', signal });
@@ -154,7 +159,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
       readingError = message;
       readingUI();
       if (message) notify(message);
-      if (error?.status === 403 || error?.status === 401) $('session-banner').hidden = false;
+      if (error?.status === 401) $('key-banner').hidden = false;
     },
   });
 
@@ -165,7 +170,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
       feedError = message;
       readingUI();
       if (message) notify(message);
-      if (error?.status === 403 || error?.status === 401) $('session-banner').hidden = false;
+      if (error?.status === 401) $('key-banner').hidden = false;
     },
   });
   const comments = createComments(store, drive, { demo,
@@ -175,7 +180,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
       commentError = message;
       readingUI();
       if (message) notify(message);
-      if (error?.status === 403 || error?.status === 401) $('session-banner').hidden = false;
+      if (error?.status === 401) $('key-banner').hidden = false;
     },
   });
   const flushRecords = () => Promise.all([reading.flush(), feed.flush(), comments.flush()]);
@@ -199,7 +204,6 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     if (uploading) return;
     uploading = true;
     $('reload').disabled = true;
-    $('logout').disabled = true;
     feedMessages.set(item.key, { text: 'アップロード中…' });
     drawFeed();
     let uploaded;
@@ -212,15 +216,15 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
         demoPdfs.set(item.key, URL.createObjectURL(file));
       } else uploaded = await drive.putFeedPdf(item, file);
     } catch (error) {
-      const manual = [403, 404].includes(error.status);
+      // 大きすぎる PDF などは、本人がドライブの survey へ手で移す
+      const manual = [403, 404, 413].includes(error.status);
       const text = manual ? manualUploadMessage(item.pdf_name)
         : error.message === 'PDF ではないようです' ? error.message : 'アップロードできませんでした';
       feedMessages.set(item.key, { text, ...(manual ? { copyName: item.pdf_name } : {}) });
-      if (error.status === 401) notify(text + '。もう一度ログインしてください。');
+      if (error.status === 401) notify(`${text}。${KEY_MESSAGE}`);
     } finally {
       uploading = false;
       $('reload').disabled = false;
-      $('logout').disabled = demo || !store.state.session;
     }
     if (uploaded) {
       feedMessages.delete(item.key);
@@ -259,60 +263,13 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     },
     onReady: () => { $('pdf-status').hidden = true; },
     onError: error => {
-      if (error.status === 401) expired();
+      if (error.status === 401) keyProblem();
       if (error.status === 404 && activePaper) { pdfAvailability.set(activePaper.id, null); drawList(); }
       $('pdf-status').textContent = error.status === 404 ? 'PDF なし（見つかりません）' : errorMessage(error);
       $('pdf-status').hidden = false;
     },
     fetcher,
   });
-
-  function armExpiry() {
-    clearTimeout(expiryTimer);
-    if (!demo && sessionGood()) expiryTimer = setTimeout(expired, Math.min(2_147_483_647, store.state.session.expiresAt - Date.now() + 10));
-  }
-  async function loggedIn(session) {
-    store.state.session = session;
-    store.save();
-    $('session-banner').hidden = true;
-    armExpiry();
-    const sending = flushRecords();
-    if (activePaper && (view === 'reader' || (view === 'settings' && previousView === 'reader'))) {
-      if (view === 'settings') settingsUI();
-      notify('ログインしました。表示中の論文はそのまま読めます。');
-      const id = pdfAvailability.get(activePaper.id);
-      if (id) await viewer.open(drive.pdfSource(id), store.page(pageKey(activePaper.id)), false, true);
-    } else await loadList();
-    await sending;
-  }
-  async function preparePopup() {
-    if (!clientId || demo || popupClient) return;
-    if (popupPreparing) return popupPreparing;
-    popupPreparing = loadGIS(document, window).then(oauth => {
-      popupClient = oauth.initTokenClient({ client_id: clientId, scope: DRIVE_SCOPE,
-        callback: response => {
-          if (response.error || !response.access_token || !(Number(response.expires_in) > 0)) { notify('ログインできませんでした。設定から方式を変えて試してください。'); return; }
-          return loggedIn({ accessToken: response.access_token, expiresAt: Date.now() + Number(response.expires_in) * 1000 });
-        }, error_callback: () => notify('ログイン画面を開けないか、閉じられました。設定から方式を変えて試してください。'),
-      });
-    }).catch(error => notify(errorMessage(error))).finally(() => { popupPreparing = null; });
-    return popupPreparing;
-  }
-  function login() {
-    if (demo) return;
-    if (!clientId) { loginUI(); notify('config.js にクライアント ID を入れる'); return; }
-    if (store.state.settings.method === 'popup') {
-      if (!popupClient) { preparePopup(); notify('ログインの準備中です。少し待ってからもう一度押してください。'); return; }
-      popupClient.requestAccessToken();
-    } else {
-      const bytes = new Uint8Array(24);
-      window.crypto.getRandomValues(bytes);
-      const state = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
-      store.state.pendingLogin = { state, createdAt: Date.now(), paperId: activePaper?.id || null };
-      if (!store.save()) return;
-      window.location.assign(redirectURL(clientId, window.location.origin + window.location.pathname, state));
-    }
-  }
 
   const statusButtons = new Map();
   const tagButtons = new Map();
@@ -387,47 +344,70 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     return source;
   }
 
+  function applyLibrary(data, events, at = 0) {
+    library = normalizeLibrary(data);
+    rebuildTags();
+    if (events) feed.mergeRemote(events, store.state.settings.path);
+    pdfAvailability.clear();
+    $('snapshot-age').textContent = at ? snapshotLabel(at) : '';
+    $('snapshot-age').hidden = !at;
+    drawList();
+  }
+
   async function loadList() {
     if (uploading) return;
     listingController?.abort();
     listingController = new AbortController();
     const { signal } = listingController;
-    if (!demo && !sessionGood()) { expired(); return; }
+    if (!demo && !drive.configured()) { startUI('設定の途中です'); show('start'); return; }
+    if (!demo && !store.state.key) { startUI(KEY_MESSAGE); show('start'); return; }
     show('list');
     $('reload').disabled = true;
-    $('list-message').textContent = '一覧を読み込み中…';
+    // 前回の中身の控えを、通信の前に出す
+    const snapshot = !demo && !library.papers.length && !library.generated ? store.state.snapshot : null;
+    if (snapshot) {
+      try { applyLibrary(snapshot.library, snapshot.feedLog, snapshot.at); } catch { library = { papers: [], feed: [], generated: '' }; }
+    }
+    $('list-message').textContent = library.papers.length ? '新しい内容を確認中…' : '一覧を読み込み中…';
     try {
       let data;
+      let events = null;
+      let feedLogError = '';
       if (demo) {
         const response = await fetcher(new URL('../demo/papers.json', import.meta.url), { cache: 'no-store', signal });
         if (!response.ok) throw new Error('デモの一覧を読めません。');
         data = demoFeedDates(await response.json());
-      } else data = await drive.library(signal);
+      } else {
+        [data, events] = await Promise.all([
+          drive.library(signal),
+          drive.feedLog(signal).catch(error => {
+            if (error?.status === 401 || error?.name === 'AbortError') throw error;
+            feedLogError = 'PDF を入れた日の記録を読み込めませんでした。通信が戻ったら再読み込みしてください。';
+            return null;
+          }),
+        ]);
+      }
       if (signal.aborted) return;
-      library = normalizeLibrary(data);
-      rebuildTags();
-      pdfAvailability.clear();
-      drawList();
+      applyLibrary(data, events);
+      if (!demo) {
+        $('key-banner').hidden = true;
+        store.saveSnapshot(data, events ?? store.state.snapshot?.feedLog ?? []);
+      }
       $('list-message').textContent = 'PDF の有無を確認中…';
-      let feedLogError = '';
-      const path = store.state.settings.path;
-      const logRead = demo ? Promise.resolve() : drive.feedLog(signal).then(events => {
-        if (!signal.aborted) { feed.mergeRemote(events, path); drawFeed(); }
-      }).catch(() => { feedLogError = 'PDF を入れた日の記録を読み込めませんでした。通信が戻ったら再読み込みしてください。'; });
       // Bound requests while checking name-only PDFs in a library with many entries.
       let index = 0;
       const check = async () => {
         while (index < library.papers.length && !signal.aborted) {
           const paper = library.papers[index++];
-          await resolvePdf(paper, signal);
+          await resolvePdf(paper, signal).catch(error => { if (error?.status === 401) throw error; });
           if (!signal.aborted) drawList();
         }
       };
-      await Promise.all([check(), check(), check(), logRead]);
+      await Promise.all([check(), check(), check()]);
       if (!signal.aborted) $('list-message').textContent = feedLogError;
     } catch (error) {
       if (!signal.aborted) {
-        if (error.status === 401) expired();
+        if (error.status === 401) keyProblem();
         $('list-message').textContent = errorMessage(error);
       }
     } finally { if (!signal.aborted) $('reload').disabled = false; }
@@ -499,14 +479,8 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
 
   function settingsUI() {
     readingUI();
-    $('login-state').textContent = demo ? 'デモ（ログイン不要）' : sessionGood() ? 'ログイン中' : 'ログインしていない';
-    $('client-hint').textContent = !demo && !clientId ? 'config.js にクライアント ID を入れる' : '';
-    $('settings-login').disabled = demo || !clientId;
-    $('logout').disabled = uploading || demo || !store.state.session;
-    $('login-method').value = store.state.settings.method;
-    $('survey-path').value = store.state.settings.path;
-    const ids = store.state.folders[store.state.settings.path];
-    $('folder-ids').textContent = ids ? `使用中のフォルダ ID — survey: ${ids.survey} / _reader: ${ids.reader}` : 'フォルダ ID はまだ覚えていません。';
+    $('connection-state').textContent = demo ? 'デモ（通信なし）' : !drive.configured() ? '設定の途中です'
+      : !store.state.key ? `合言葉がまだありません。${KEY_MESSAGE}` : 'Google ドライブの survey につながる設定です（合言葉は保存済み）';
   }
 
   $('filter').addEventListener('input', drawList);
@@ -537,7 +511,6 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     if (reading.record(paper.id, paper.read_status === '読了' ? '未読' : '読了')) return reading.flush();
   });
   $('reload').addEventListener('click', loadList);
-  for (const id of ['login-button', 'settings-login', 'session-login']) $(id).addEventListener('click', login);
   for (const button of document.querySelectorAll('.open-settings')) button.addEventListener('click', () => { previousView = view; settingsUI(); $('settings-message').textContent = ''; show('settings'); });
   $('settings-back').addEventListener('click', () => { show(previousView); if (previousView === 'list') loadList(); });
   $('back-list').addEventListener('click', () => {
@@ -545,7 +518,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     pdfController?.abort();
     viewer.close();
     activePaper = null;
-    if (!demo && !sessionGood()) { expired(); show('login'); } else { show('list'); drawList(); }
+    show('list'); drawList();
   });
   $('sheet-toggle').addEventListener('click', () => setSheet(!$('reader-layout').classList.contains('sheet-open')));
   $('sheet-close').addEventListener('click', () => { setSheet(false); $('sheet-toggle').focus(); });
@@ -576,60 +549,19 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     setWidth(event.key === 'Home' ? 25 : event.key === 'End' ? 75 : store.state.panelWidth + (event.key === 'ArrowRight' ? 2 : -2));
     store.save();
   });
-  $('login-method').addEventListener('change', () => { if ($('login-method').value === 'popup') preparePopup(); });
-  $('settings-form').addEventListener('submit', event => {
-    event.preventDefault();
-    if (uploading) { $('settings-message').textContent = 'アップロードが終わってから設定を保存してください。'; return; }
-    const path = $('survey-path').value.split('/').map(s => s.trim()).filter(Boolean).join('/');
-    if (!path) { $('settings-message').textContent = 'survey フォルダの道筋を入力してください。'; return; }
-    listingController?.abort();
-    pdfAvailability.clear();
-    figures.disconnect(); figureLoader.clear();
-    library = { papers: [], feed: [], generated: '' };
-    feedMessages.clear();
-    drawList();
-    store.state.settings = { method: $('login-method').value === 'popup' ? 'popup' : 'redirect', path };
-    store.save();
-    settingsUI();
-    $('settings-message').textContent = '設定を保存しました。';
-    if (store.state.settings.method === 'popup') preparePopup();
-  });
-  $('logout').addEventListener('click', () => {
-    if (uploading) return;
-    listingController?.abort(); pdfController?.abort(); epoch++;
-    figures.disconnect(); figureLoader.clear();
-    store.state.session = null; store.state.pendingLogin = null; store.save();
-    clearTimeout(expiryTimer);
-    viewer.close(); activePaper = null; library = { papers: [], feed: [], generated: '' }; pdfAvailability.clear();
-    drawList(); previousView = 'login'; $('session-banner').hidden = true; settingsUI(); loginUI();
-  });
   $('clear-reading').addEventListener('click', () => {
     listingController?.abort();
     store.clearReading(); pdfAvailability.clear(); setWidth(50); settingsUI();
-    $('settings-message').textContent = 'フォルダ ID・読んだページ・パネル幅を消しました。';
+    $('settings-message').textContent = '読んだページ・パネル幅を消しました。';
   });
-  document.addEventListener('visibilitychange', () => { if (!demo && store.state.session && !sessionGood()) expired(); });
   const online = () => flushRecords();
   window.addEventListener('online', online);
-  const resumePaperId = store.state.pendingLogin?.paperId;
-  const redirect = consumeRedirect(window.location, window.history, store);
-  loginUI(redirect.error || 'Google アカウントでログインしてください。');
+  takeKey(window.location, window.history, store);
   $('demo-badge').hidden = !demo;
-  if (!demo && store.state.settings.method === 'popup') preparePopup();
-  armExpiry();
-  if (demo || sessionGood()) await loadList();
-  else { if (store.state.session) expired(); show('login'); }
-  if (!demo && redirect.session && resumePaperId) {
-    const paper = library.papers.find(paper => paper.id === resumePaperId);
-    if (paper) await openPaper(paper);
-    else {
-      const item = library.feed.find(item => `feed:${item.key}` === resumePaperId);
-      if (item) await openFeed(item);
-    }
-  }
+  await loadList();
   await flushRecords();
   if ('serviceWorker' in window.navigator) window.navigator.serviceWorker.register('./sw.js').catch(() => notify('アプリの殻を保存できませんでした。通信がある状態で利用してください。'));
-  return { store, viewer, openPaper, loadList, dispose() { figures.disconnect(); figureLoader.clear(); clearTimeout(expiryTimer); window.removeEventListener('online', online); for (const url of demoPdfs.values()) URL.revokeObjectURL(url); listingController?.abort(); pdfController?.abort(); viewer.close(); } };
+  return { store, viewer, openPaper, loadList, dispose() { figures.disconnect(); figureLoader.clear(); window.removeEventListener('online', online); for (const url of demoPdfs.values()) URL.revokeObjectURL(url); listingController?.abort(); pdfController?.abort(); viewer.close(); } };
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') startApp({ window, document }).catch(() => {

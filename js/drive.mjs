@@ -1,118 +1,99 @@
-import { validSession } from './login.mjs';
 import { COMMENT_LIMIT, commentLength } from './comments.mjs';
-import { validatePdf, validFeedEvent, sameFeedEvent } from './feed.mjs';
+import { validatePdf, validFeedEvent } from './feed.mjs';
 
-export function escapeDriveValue(value) { return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'"); }
-export function searchQuery(parent, name, folder = false) {
-  return `'${escapeDriveValue(parent)}' in parents and trashed = false and name = '${escapeDriveValue(name)}'${folder ? " and mimeType = 'application/vnd.google-apps.folder'" : ''}`;
-}
+// Apps Script（gas/Code.gs）が返す失敗の種類を、今までの HTTP の状態に近い数に置きかえる。
+// 401 = 合言葉がない・違う（リンクを開き直す）、404 = 見つからない、403 = 範囲の外、413 = 大きすぎる。
+const STATUS = { 'no-key': 401, 'bad-key': 401, 'not-found': 404, 'no-reader': 404, 'not-allowed': 403, 'too-large': 413 };
+export const PDF_LIMIT = 30 * 1024 * 1024;
+export const KEY_MESSAGE = '合言葉つきのリンクを開き直してください';
+const MESSAGES = {
+  'no-key': KEY_MESSAGE, 'bad-key': KEY_MESSAGE,
+  'not-configured': '設定の途中です（Apps Script の設定が済んでいません）。',
+  'not-found': '見つかりません。', 'no-reader': 'survey の中に _reader フォルダが見つかりません。',
+  'not-allowed': 'survey フォルダの外のファイルは読めません。',
+  'too-large': 'PDF が大きすぎます（30MB まで）。',
+  'not-pdf': 'PDF ではないようです',
+  'corrupt-log': '記録のファイルが壊れているため、上書きせず送信を止めました。',
+  'busy': 'ほかの書き込みが終わらないため、送信できませんでした。少し待ってから再試行します。',
+};
+
 export class DriveError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, code = '') { super(message); this.status = status; this.code = code; }
+}
+const fail = code => new DriveError(STATUS[code] || 0, MESSAGES[code] || `記録を読み書きできませんでした（${code}）。`, code);
+
+export function toBase64(bytes) {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+export function fromBase64(data) {
+  const text = atob(data);
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+  return bytes;
 }
 
+// 合言葉は URL ではなく本文に入れる（履歴・アクセスのログに残さないため）。
+// Content-Type を text/plain にして、事前確認（preflight）を起こさない。
 export class Drive {
-  constructor(store, onExpired, fetcher = fetch) { this.store = store; this.onExpired = onExpired; this.fetcher = fetcher; this.uploads = new Map(); }
-  headers() {
-    if (!validSession(this.store.state.session)) { this.onExpired(); throw new DriveError(401, 'もう一度ログインしてください。'); }
-    return { Authorization: `Bearer ${this.store.state.session.accessToken}` };
+  constructor(store, { url = '', onBadKey = () => {}, fetcher = fetch } = {}) {
+    this.store = store; this.url = url; this.onBadKey = onBadKey; this.fetcher = fetcher; this.uploads = new Map();
   }
-  async request(path, params = {}, signal) {
-    const url = new URL(`https://www.googleapis.com/drive/v3/${path}`);
-    url.search = new URLSearchParams(params).toString();
+  configured() { return Boolean(this.url); }
+  async call(op, params = {}, signal, onProgress) {
+    if (!this.url) throw fail('not-configured');
+    const key = this.store.state.key;
+    if (!key) { this.onBadKey(); throw fail('no-key'); }
     const fetcher = this.fetcher;
-    const response = await fetcher(url.href, { headers: this.headers(), cache: 'no-store', signal });
-    if (response.status === 401) this.onExpired();
-    if (!response.ok) throw new DriveError(response.status, `Drive の読み込みに失敗しました（${response.status}）。`);
-    return response.json();
-  }
-  async find(parent, name, folder = false, signal) {
-    const result = await this.request('files', { q: searchQuery(parent, name, folder), fields: 'files(id,name)', pageSize: '1' }, signal);
-    return result.files?.[0]?.id || null;
-  }
-  async folders(signal) {
-    const path = this.store.state.settings.path;
-    const cached = this.store.state.folders[path];
-    if (cached?.survey && cached?.reader) return cached;
-    let parent = 'root';
-    for (const name of path.split('/').map(s => s.trim()).filter(Boolean)) {
-      parent = await this.find(parent, name, true, signal);
-      if (!parent) throw new DriveError(404, 'survey フォルダが見つかりません。');
+    const response = await fetcher(this.url, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ ...params, key, op }), cache: 'no-store', redirect: 'follow', signal,
+    });
+    if (!response.ok) throw new DriveError(response.status, `通信に失敗しました（${response.status}）。`);
+    let result;
+    try { result = JSON.parse(await readText(response, onProgress)); }
+    catch (error) { if (error?.name === 'AbortError') throw error; throw new DriveError(0, '返事を読めませんでした。通信を確認して再試行してください。'); }
+    if (!result || typeof result !== 'object') throw new DriveError(0, '返事を読めませんでした。');
+    if (!result.ok) {
+      if (result.error === 'bad-key') this.onBadKey();
+      throw fail(String(result.error || 'failed'));
     }
-    const reader = await this.find(parent, '_reader', true, signal);
-    if (!reader) throw new DriveError(404, '_reader フォルダが見つかりません。');
-    const ids = { survey: parent, reader };
-    this.store.state.folders[path] = ids;
-    this.store.save();
-    return ids;
+    return result;
   }
-  async library(signal) {
-    const ids = await this.folders(signal);
-    const id = await this.find(ids.reader, 'papers.json', false, signal);
-    if (!id) throw new DriveError(404, 'papers.json が見つかりません。');
-    return this.request(`files/${encodeURIComponent(id)}`, { alt: 'media' }, signal);
+  async library(signal) { return (await this.call('library', {}, signal)).data; }
+  async feedLog(signal) {
+    const { events } = await this.call('feedLog', {}, signal);
+    if (!Array.isArray(events) || !events.every(validFeedEvent)) throw new Error('feed_log.json の記録を読めません。');
+    return events;
+  }
+  async append(name, event) {
+    const result = await this.call('append', { name, event });
+    return result.added;
   }
   async appendReading(event) {
     if (!event?.id || !['未読', '読了'].includes(event.read_status) || !Number.isFinite(Date.parse(event.at)) || !event.at.endsWith('+09:00')) {
       throw new Error('読了の記録の形式を確認してください。');
     }
-    return this.appendLog('reading_log.json', { id: event.id, read_status: event.read_status, at: event.at },
-      row => row?.id === event.id && row.read_status === event.read_status && row.at === event.at);
+    return this.append('reading_log.json', { id: event.id, read_status: event.read_status, at: event.at });
   }
   async appendComment(event) {
     if (typeof event?.id !== 'string' || !event.id || typeof event.comment !== 'string' || commentLength(event.comment) > COMMENT_LIMIT || typeof event.at !== 'string' || !Number.isFinite(Date.parse(event.at)) || !event.at.endsWith('+09:00')) {
       throw new Error('コメントの記録の形式を確認してください。');
     }
-    return this.appendLog('comment_log.json', { id: event.id, comment: event.comment, at: event.at },
-      row => row?.id === event.id && row.comment === event.comment && row.at === event.at);
+    return this.append('comment_log.json', { id: event.id, comment: event.comment, at: event.at });
   }
   async appendFeed(event) {
     if (!validFeedEvent(event)) throw new Error('フィードの記録の形式を確認してください。');
     const row = { key: event.key, action: event.action, at: event.at };
     if (event.action === 'pdf') Object.assign(row, { name: event.name, drive_id: event.drive_id });
-    return this.appendLog('feed_log.json', row, existing => sameFeedEvent(existing, row));
-  }
-  async feedLog(signal) {
-    const { reader } = await this.folders(signal);
-    const id = await this.find(reader, 'feed_log.json', false, signal);
-    if (!id) return [];
-    const log = await this.request(`files/${encodeURIComponent(id)}`, { alt: 'media' }, signal);
-    if (!log || !Array.isArray(log.events) || !log.events.every(validFeedEvent)) throw new Error('feed_log.json の記録を読めません。');
-    return log.events;
-  }
-  async appendLog(name, event, matches) {
-    if (!['reading_log.json', 'feed_log.json', 'comment_log.json'].includes(name)) throw new Error('書き込めないファイルです。');
-    const { reader } = await this.folders();
-    const id = await this.find(reader, name);
-    let log = { events: [] };
-    if (id) {
-      try { log = await this.request(`files/${encodeURIComponent(id)}`, { alt: 'media' }); }
-      catch (error) {
-        if (!(error instanceof SyntaxError)) throw error;
-        throw new Error(`${name} が壊れているため、上書きせず送信を止めました。`);
-      }
-      if (!log || !Array.isArray(log.events) || (name === 'feed_log.json' && !log.events.every(validFeedEvent))) throw new Error(`${name} の events を読めないため、上書きせず送信を止めました。`);
-      // A write may have succeeded even when its response was lost.
-      if (log.events.some(matches)) return;
-    }
-    log.events.push(event);
-    let body = JSON.stringify(log);
-    let contentType = 'application/json';
-    if (!id) {
-      const boundary = `paper_reader_${Date.now()}_${Math.random().toString(16).slice(2)}`;
-      const metadata = { name, parents: [reader], mimeType: 'application/json' };
-      body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${boundary}--\r\n`;
-      contentType = `multipart/related; boundary=${boundary}`;
-    }
-    const url = id ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(id)}?uploadType=media` : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
-    const fetcher = this.fetcher;
-    const response = await fetcher(url, { method: id ? 'PATCH' : 'POST', headers: { ...this.headers(), 'Content-Type': contentType }, body, cache: 'no-store' });
-    if (response.status === 401) this.onExpired();
-    if (!response.ok) throw new DriveError(response.status, `記録を送信できませんでした（${response.status}）。`);
+    return this.append('feed_log.json', row);
   }
   async putFeedPdf(item, file) {
     await validatePdf(file);
     if (typeof item.pdf_name !== 'string' || !item.pdf_name.trim()) throw new Error('PDF の保存名がありません。');
-    const key = JSON.stringify([this.store.state.settings.path, item.pdf_name]);
+    if (file.size > PDF_LIMIT) throw fail('too-large');
+    const key = item.pdf_name;
     if (!this.uploads.has(key)) {
       const upload = this.uploadFeedPdf(item.pdf_name, file).finally(() => this.uploads.delete(key));
       this.uploads.set(key, upload);
@@ -120,48 +101,46 @@ export class Drive {
     return this.uploads.get(key);
   }
   async uploadFeedPdf(name, file) {
-    const { survey } = await this.folders();
-    const existing = await this.find(survey, name);
-    if (existing) return { name, drive_id: existing };
-    const fetcher = this.fetcher;
-    const check = response => {
-      if (response.status === 401) this.onExpired();
-      if (!response.ok) throw new DriveError(response.status, 'アップロードできませんでした');
-    };
-    const response = await fetcher('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable', {
-      method: 'POST', headers: { ...this.headers(), 'Content-Type': 'application/json', 'X-Upload-Content-Type': 'application/pdf', 'X-Upload-Content-Length': String(file.size) },
-      body: JSON.stringify({ name, parents: [survey], mimeType: 'application/pdf' }), cache: 'no-store',
-    });
-    check(response);
-    const location = new URL(response.headers.get('Location'));
-    if (location.origin !== 'https://www.googleapis.com' || location.pathname !== '/upload/drive/v3/files' || location.searchParams.get('uploadType') !== 'resumable') {
-      throw new Error('アップロード先を確認できませんでした。');
-    }
-    const uploaded = await fetcher(location.href, {
-      method: 'PUT', headers: { ...this.headers(), 'Content-Type': 'application/pdf' }, body: file, cache: 'no-store',
-    });
-    check(uploaded);
-    const result = await uploaded.json();
-    if (!result?.id || typeof result.id !== 'string') throw new Error('アップロードした PDF を確認できませんでした。');
+    const data = toBase64(new Uint8Array(await file.arrayBuffer()));
+    const result = await this.call('putPdf', { name, data });
+    if (typeof result.id !== 'string' || !result.id) throw new Error('アップロードした PDF を確認できませんでした。');
     return { name, drive_id: result.id };
   }
   async pdfId(paper, signal) {
     if (!paper.pdf) return null;
     if (paper.pdf.drive_id) return paper.pdf.drive_id;
-    const ids = await this.folders(signal);
-    return this.find(ids.survey, paper.pdf.name, false, signal);
+    const { id } = await this.call('findPdf', { name: paper.pdf.name }, signal);
+    return typeof id === 'string' && id ? id : null;
   }
+  async fileBytes(id, signal, onProgress) {
+    const result = await this.call('file', { id }, signal, onProgress);
+    if (typeof result.data !== 'string') throw new DriveError(0, 'ファイルを読めませんでした。');
+    return { bytes: fromBase64(result.data), mimeType: typeof result.mimeType === 'string' ? result.mimeType : '' };
+  }
+  // PdfViewer に渡す。PDF は丸ごと受け取る（範囲を区切った読み込みはしない）
   pdfSource(id) {
-    return { url: `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media`, headers: this.headers() };
+    return { load: async (progress, signal) => (await this.fileBytes(id, signal, progress)).bytes };
   }
   async figureBlob(figure, signal) {
-    const session = this.store.state.session;
-    if (!figure?.drive_id || !validSession(session)) return null;
-    const fetcher = this.fetcher;
-    const response = await fetcher(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(figure.drive_id)}?alt=media`, {
-      headers: { Authorization: `Bearer ${session.accessToken}` }, cache: 'no-store', signal,
-    });
-    if (!response.ok) throw new DriveError(response.status, '図を読み込めませんでした。');
-    return response.blob();
+    if (!figure?.drive_id || !this.url || !this.store.state.key) return null;
+    const { bytes, mimeType } = await this.fileBytes(figure.drive_id, signal);
+    return new Blob([bytes], { type: mimeType || 'application/octet-stream' });
   }
+}
+
+// 返事の文字を読みながら、受け取った量を知らせる（base64 なので元の大きさは 3/4）
+async function readText(response, onProgress) {
+  if (!onProgress || !response.body?.getReader) return response.text();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let loaded = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    loaded += value.length;
+    text += decoder.decode(value, { stream: true });
+    onProgress({ loaded: Math.round(loaded * 0.75), total: 0 });
+  }
+  return text + decoder.decode();
 }

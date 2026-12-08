@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { startApp } from '../js/app.mjs';
 import { demoFeedDates, japanDay } from '../js/feed.mjs';
 import { renderFeed } from '../js/feed-view.mjs';
+import { SCRIPT_URL, TEST_KEY } from './support/apps-script.mjs';
 import { makeDOM, eventually } from './support/dom.mjs';
 import { feedDrive } from './support/feed-drive.mjs';
 import { savedSession } from './support/reading-drive.mjs';
@@ -36,13 +37,20 @@ async function choose(node, selected = file) {
   await input.emit('change');
   assert.equal(input.value, '', 'same file must be selectable again');
 }
+// 読んでいる PDF を Apps Script のどの ID で取りに行くか
+async function sourceId(dom) {
+  await dom.app.viewer.calls.at(-1).source.load(() => {}, new AbortController().signal).catch(() => {});
+  const request = dom.server.requests.at(-1);
+  assert.equal(request.op, 'file');
+  return request.id;
+}
 function libraryForDrive() {
   return { papers: [], generated: new Date().toISOString(), feed: [{ ...fixture.feed[0], served: japanDay(), oa_pdf: 'https://example.invalid/fictional.pdf' }] };
 }
 async function realApp(t, server = feedDrive(libraryForDrive()), saved = savedSession()) {
   const dom = makeDOM('');
   dom.storage.set('paper-reader-v1', JSON.stringify(saved));
-  const app = await startApp({ ...dom, Viewer, fetcher: server.fetcher });
+  const app = await startApp({ ...dom, Viewer, scriptUrl: SCRIPT_URL, fetcher: server.fetcher });
   t.after(() => app.dispose());
   return { ...dom, app, server };
 }
@@ -168,20 +176,21 @@ test('Drive upload and same-name reuse open the returned ID and append only the 
     const dom = await realApp(t, server);
     await choose(card(dom));
     const id = exists ? 'existing-id' : 'uploaded-id';
-    assert.equal(dom.app.viewer.calls.at(-1).source.url, `https://www.googleapis.com/drive/v3/files/${id}?alt=media`);
     assert.equal(server.log.events.length, 1);
     assert.deepEqual(server.log.events[0], { key: fixture.feed[0].key, action: 'pdf', at: server.log.events[0].at, name: fixture.feed[0].pdf_name, drive_id: id });
     assert.match(server.log.events[0].at, /\+09:00$/);
-    assert.equal(server.requests.filter(r => r.url.searchParams.get('uploadType') === 'resumable').length, exists ? 0 : 2);
+    assert.equal(server.requests.filter(r => r.op === 'putPdf').length, 1);
+    assert.deepEqual(server.pdfNames(), [fixture.feed[0].pdf_name]);
+    assert.equal(await sourceId(dom), id);
     assert.match(dom.$('feed-list').textContent, /日 1\/7/);
     assert.equal(dom.app.store.state.feed.pending.length, 0);
   }
 });
 
-test('403 and 404 upload failures show manual instructions and copy the exact pdf_name, then allow selecting again', async t => {
-  for (const status of [403, 404]) {
+test('refused or too-large uploads show manual instructions and copy the exact pdf_name, then allow selecting again', async t => {
+  for (const failure of ['not-allowed', 'not-found', 'too-large']) {
     const dom = await realApp(t);
-    dom.server.uploadFailure = status;
+    dom.server.uploadFailure = failure;
     await choose(card(dom));
     assert.match(card(dom).textContent, /アプリから survey に入れられませんでした/);
     assert.ok(card(dom).textContent.includes(`『${fixture.feed[0].pdf_name}』`));
@@ -195,7 +204,7 @@ test('403 and 404 upload failures show manual instructions and copy the exact pd
   }
 });
 
-test('bad signature and network failure send no PDF or log, recover by reselection, and expiry displays upload failure', async t => {
+test('bad signature and network failure send no PDF or log, recover by reselection, and a wrong key displays upload failure', async t => {
   const dom = await realApp(t);
   const initial = dom.server.requests.length;
   await choose(card(dom), new Blob(['not a PDF'], { type: 'application/pdf' }));
@@ -205,15 +214,16 @@ test('bad signature and network failure send no PDF or log, recover by reselecti
   await choose(card(dom));
   assert.match(card(dom).textContent, /アップロードできませんでした/);
   assert.equal(dom.server.log, null);
-  dom.server.uploadFailure = 401;
+  assert.deepEqual(dom.server.pdfNames(), []);
+  dom.server.uploadFailure = 'bad-key';
   await choose(card(dom));
-  assert.match(dom.$('notice').textContent, /アップロードできませんでした.*ログイン/);
-  assert.equal(dom.$('session-banner').hidden, false);
+  assert.match(dom.$('notice').textContent, /アップロードできませんでした。合言葉つきのリンクを開き直してください/);
+  assert.equal(dom.$('key-banner').hidden, false);
 });
 
 test('log-only failure opens the PDF, persists a pending event, counts it in settings, and online retry clears it', async t => {
   const dom = await realApp(t);
-  dom.server.logFailure = 403;
+  dom.server.logFailure = 500;
   await choose(card(dom));
   assert.equal(dom.$('reader-view').hidden, false);
   assert.equal(dom.app.viewer.calls.length, 1);
@@ -235,10 +245,10 @@ test('startup combines and retries reading and feed pending records, and remote 
   const server = feedDrive(library);
   const at = new Date(Date.now() + 9 * 3600_000).toISOString().replace('Z', '+09:00');
   const saved = savedSession();
-  const path = Object.keys(saved.folders)[0];
+  const path = 'University/01_reaserch/survey';
   saved.reading = { pending: [{ path, event: { id: 'fictional', read_status: '読了', at } }] };
   saved.feed = { pending: [{ path, event: { key: 'fictional', action: 'pdf', at, name: 'fictional.pdf', drive_id: 'id' } }] };
-  server.logFailure = 403;
+  server.logFailure = 500;
   server.logReadFailure = 500;
   const dom = await realApp(t, server, saved);
   assert.equal(dom.$('list-view').hidden, false);
@@ -262,7 +272,7 @@ test('a registered feed opens its normal paper and read toggle; unregistered ent
   await choose(card(dom));
   assert.equal(dom.$('read-toggle').hidden, false);
   assert.match(dom.$('summary-content').textContent, /新規性と貢献/);
-  assert.equal(dom.app.viewer.calls.at(-1).source.url, 'https://www.googleapis.com/drive/v3/files/uploaded-id?alt=media');
+  assert.equal(await sourceId(dom), 'uploaded-id');
   await dom.$('read-toggle').emit('click');
   assert.equal(server.readingLog.events[0].id, 'registered');
   await dom.$('back-list').emit('click');
@@ -281,26 +291,22 @@ test('a registered feed opens its normal paper and read toggle; unregistered ent
   assert.equal(dom.$('feed-list').hidden, true);
 });
 
-test('while upload is pending, duplicate selections and folder changes cannot start a second upload or redirect the event', async t => {
+test('while upload is pending, duplicate selections cannot start a second upload, and reload waits', async t => {
   const dom = await realApp(t);
   let release;
   const gate = new Promise(resolve => { release = resolve; });
-  dom.server.beforeWrite = async (url, options) => { if (options.method === 'PUT') await gate; };
+  dom.server.beforeWrite = async body => { if (body.op === 'putPdf') await gate; };
   const originalCard = card(dom);
   const uploading = choose(originalCard);
-  await eventually(() => dom.server.requests.some(r => r.options.method === 'PUT'));
+  await eventually(() => dom.server.requests.some(r => r.op === 'putPdf'));
   assert.match(card(dom).textContent, /アップロード中/);
   assert.equal(button(card(dom), 'PDF を入れる').disabled, true);
+  assert.equal(dom.$('reload').disabled, true);
   await choose(originalCard);
-  await dom.settings[0].emit('click');
-  dom.$('survey-path').value = 'other/survey';
-  await dom.$('settings-form').emit('submit');
-  assert.match(dom.$('settings-message').textContent, /アップロードが終わってから/);
   release();
   await uploading;
-  assert.equal(dom.server.requests.filter(r => r.options.method === 'PUT').length, 1);
+  assert.equal(dom.server.requests.filter(r => r.op === 'putPdf').length, 1);
   assert.equal(dom.server.log.events.length, 1);
-  assert.equal(dom.app.store.state.settings.path, Object.keys(savedSession().folders)[0]);
 });
 
 test('feed direct ID overrides a stale missing-PDF cache for a registered paper after restart', async t => {
@@ -308,36 +314,31 @@ test('feed direct ID overrides a stale missing-PDF cache for a registered paper 
   server.library.feed[0].notion_id = 'registered';
   server.library.papers.push({ ...fixture.papers[0], id: 'registered', pdf: { name: 'old-missing.pdf', drive_id: null } });
   const saved = savedSession();
-  const path = Object.keys(saved.folders)[0];
+  const path = 'University/01_reaserch/survey';
   const event = { key: fixture.feed[0].key, action: 'pdf', at: new Date(Date.now() + 9 * 3600_000).toISOString().replace('Z', '+09:00'), name: fixture.feed[0].pdf_name, drive_id: 'fresh-id' };
   saved.feed = { pending: [{ path, event }], overrides: { [JSON.stringify([path, event.key])]: { pdf: event } } };
   const dom = await realApp(t, server, saved);
   assert.match(dom.$('paper-list').textContent, /PDF なし/);
   await button(card(dom), '読む').emit('click');
-  assert.equal(dom.app.viewer.calls.at(-1).source.url, 'https://www.googleapis.com/drive/v3/files/fresh-id?alt=media');
+  assert.equal(await sourceId(dom), 'fresh-id');
   assert.equal(dom.$('read-toggle').hidden, false);
 });
 
-test('popup re-login retries feed records while preserving the current feed paper and page', async t => {
-  const dom = makeDOM('');
-  const saved = savedSession();
-  saved.settings = { method: 'popup', path: Object.keys(saved.folders)[0] };
-  dom.storage.set('paper-reader-v1', JSON.stringify(saved));
-  let popup;
-  dom.window.google = { accounts: { oauth2: { initTokenClient(options) { popup = options; return { requestAccessToken() {} }; } } } };
-  const server = feedDrive(libraryForDrive());
-  const app = await startApp({ ...dom, Viewer, fetcher: server.fetcher, clientId: 'test-client' });
-  t.after(() => app.dispose());
-  server.logFailure = 403;
+test('after a wrong key, reopening the link retries feed records while the current feed paper and page stay', async t => {
+  const dom = await realApp(t);
+  dom.server.logFailure = 'bad-key';
   await choose(card(dom));
-  app.viewer.callbacks.onPage(7, 12);
-  server.logFailure = null;
-  await popup.callback({ access_token: 'new-sample', expires_in: 3600 });
-  assert.equal(app.store.state.feed.pending.length, 0);
-  assert.equal(app.viewer.calls.at(-1).page, 7);
+  dom.app.viewer.callbacks.onPage(7, 12);
+  assert.equal(dom.app.store.state.feed.pending.length, 1);
+  assert.equal(dom.$('key-banner').hidden, false);
+  dom.server.logFailure = null;
+  await dom.window.emit('online');
+  assert.equal(dom.app.store.state.feed.pending.length, 0);
+  assert.equal(dom.app.viewer.calls.at(-1).page, 1);
+  assert.equal(dom.$('page-counter').textContent, '7 / 12');
   assert.equal(dom.$('read-toggle').hidden, true);
   assert.match(dom.$('summary-content').textContent, /これは何の論文か/);
-  assert.equal(server.log.events.length, 1);
+  assert.equal(dom.server.log.events.length, 1);
 });
 
 test('demo expands, collapses, refills after PDF upload, and forgets expansion on restart', async t => {

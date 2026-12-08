@@ -17,16 +17,13 @@
 <body>
   <div id="app">
     <div id="notice" role="status" hidden></div>
-    <div id="session-banner" hidden><span>もう一度ログインしてください。</span><button id="session-login">ログイン</button></div>
-    <section id="login-view" class="view" hidden aria-labelledby="login-title">
-      <header class="toolbar"><h1 id="login-title">論文リーダー</h1><button class="open-settings">設定</button></header>
+    <div id="key-banner" hidden><span>合言葉つきのリンクを開き直してください</span></div>
+    <section id="start-view" class="view" hidden aria-labelledby="start-title">
+      <header class="toolbar"><h1 id="start-title">論文リーダー</h1><button class="open-settings">設定</button></header>
       <main class="welcome">
         <p class="eyebrow">PDF と要約を、並べて読む</p>
         <h2>あなたの論文ライブラリ</h2>
-        <p>Google ドライブの論文一覧と PDF を読み込みます。</p>
-        <p id="login-message" role="status"></p>
-        <button id="login-button" class="primary">Google でログイン</button>
-        <p class="muted">ホーム画面版で戻れない場合は、設定でログイン方式を変えるか、Safari のタブで開いてください。</p>
+        <p id="start-message" role="status"></p>
         <a href="?demo=1">デモを開く（架空の論文）</a>
       </main>
     </section>
@@ -34,7 +31,7 @@
       <header class="toolbar"><h1 id="list-title">論文リーダー</h1><span id="demo-badge" class="badge" hidden>デモ</span><div class="toolbar-actions"><button id="reload">再読み込み</button><button class="open-settings">設定</button></div></header>
       <div id="library-scroll" class="library-scroll">
         <section id="feed-list" class="feed-list" aria-label="今日の一本と PDF 待ち" hidden></section>
-        <div class="list-tools"><label for="filter">題・和題・タグで絞り込み</label><input id="filter" type="search" placeholder="キーワードを入力" autocomplete="off"><div class="filter-row"><div id="status-filters" role="group" aria-label="読んだかどうか"></div><button id="clear-filters" hidden>絞り込みを解除</button></div><div id="tag-filters" class="tag-filters" role="group" aria-label="タグ"></div><div class="sort-row"><label for="sort">並び</label><select id="sort"><option value="stars-desc">★ が多い順</option><option value="stars-asc">★ が少ない順</option><option value="added-desc">追加が新しい順</option><option value="added-asc">追加が古い順</option></select></div><div class="list-caption"><span id="count"></span><span id="generated"></span></div><p id="list-message" role="status"></p></div>
+        <div class="list-tools"><label for="filter">題・和題・タグで絞り込み</label><input id="filter" type="search" placeholder="キーワードを入力" autocomplete="off"><div class="filter-row"><div id="status-filters" role="group" aria-label="読んだかどうか"></div><button id="clear-filters" hidden>絞り込みを解除</button></div><div id="tag-filters" class="tag-filters" role="group" aria-label="タグ"></div><div class="sort-row"><label for="sort">並び</label><select id="sort"><option value="stars-desc">★ が多い順</option><option value="stars-asc">★ が少ない順</option><option value="added-desc">追加が新しい順</option><option value="added-asc">追加が古い順</option></select></div><div class="list-caption"><span id="count"></span><span id="snapshot-age" hidden></span><span id="generated"></span></div><p id="list-message" role="status"></p></div>
         <main id="paper-list" class="paper-list" aria-label="論文一覧"></main>
       </div>
     </section>
@@ -58,15 +55,9 @@
     <section id="settings-view" class="view" hidden aria-labelledby="settings-title">
       <header class="toolbar"><button id="settings-back">‹ 戻る</button><h1 id="settings-title">設定</h1></header>
       <main class="settings-content">
-        <section><h2>Google アカウント</h2><p id="login-state"></p><p id="client-hint"></p><div class="button-row"><button id="settings-login" class="primary">ログイン</button><button id="logout">ログアウト</button></div></section>
+        <section><h2>つなぎ先</h2><p id="connection-state"></p></section>
         <section><h2>読了・フィード・コメントの記録</h2><p id="reading-pending" role="status"></p><p id="reading-error" role="status"></p></section>
-        <form id="settings-form">
-          <label for="login-method">ログインの方式</label><select id="login-method"><option value="redirect">リダイレクト（既定）</option><option value="popup">ポップアップ</option></select>
-          <p class="muted">ホーム画面版で戻れない場合は、もう一方の方式、または Safari のタブで試してください。</p>
-          <label for="survey-path">survey フォルダの道筋</label><input id="survey-path" required autocomplete="off" spellcheck="false"><p class="muted">マイドライブからの道筋。例: University/01_reaserch/survey</p>
-          <button type="submit">設定を保存</button>
-        </form>
-        <section><h2>端末に覚えたもの</h2><p id="folder-ids" class="muted"></p><button id="clear-reading">フォルダ ID・読んだページ・パネル幅を消す</button><p class="muted">ログイン状態と設定は残ります。</p></section>
+        <section><h2>端末に覚えたもの</h2><button id="clear-reading">読んだページ・パネル幅を消す</button><p class="muted">合言葉と、前回の内容の控えは残ります。</p></section>
         <p id="settings-message" role="status"></p>
       </main>
     </section>

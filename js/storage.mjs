@@ -1,15 +1,18 @@
 import { DEFAULT_PATH, clamp, normalizeFilters, normalizeSort } from './core.mjs';
 
 export const STORAGE_KEY = 'paper-reader-v1';
+const validSnapshot = value => Boolean(value && typeof value === 'object' && value.library && typeof value.library === 'object' && Array.isArray(value.feedLog) && Number.isFinite(value.at));
 export function createStore(storage, onError = () => {}) {
   let saved;
   try { saved = JSON.parse(storage.getItem(STORAGE_KEY) || '{}'); } catch { saved = {}; }
   if (!saved || typeof saved !== 'object') saved = {};
   const state = {
-    session: saved.session || null,
-    pendingLogin: saved.pendingLogin || null,
-    settings: { method: saved.settings?.method === 'popup' ? 'popup' : 'redirect', path: typeof saved.settings?.path === 'string' && saved.settings.path.trim() ? saved.settings.path : DEFAULT_PATH },
-    folders: saved.folders && typeof saved.folders === 'object' ? saved.folders : {},
+    // 合言葉（Apps Script に頼むとき本文に入れる）。前の版の session・pendingLogin・folders は読み込まない
+    key: typeof saved.key === 'string' ? saved.key : '',
+    // 記録の送り先の区切り。未送信の記録が前の版と同じ区切りで送られるよう、前の値を残す
+    settings: { path: typeof saved.settings?.path === 'string' && saved.settings.path.trim() ? saved.settings.path : DEFAULT_PATH },
+    // 最後に読めた papers.json と feed_log.json の控え（開いた瞬間に出す）
+    snapshot: validSnapshot(saved.snapshot) ? saved.snapshot : null,
     pages: saved.pages && typeof saved.pages === 'object' ? saved.pages : {},
     panelWidth: clamp(Number(saved.panelWidth) || 50, 25, 75),
     filters: normalizeFilters(saved.filters),
@@ -31,13 +34,25 @@ export function createStore(storage, onError = () => {}) {
       lastAt: Number(saved.feed?.lastAt) || 0,
     },
   };
+  const write = () => { try { storage.setItem(STORAGE_KEY, JSON.stringify(state)); return true; } catch { return false; } };
   return {
     state,
     save() {
-      try { storage.setItem(STORAGE_KEY, JSON.stringify(state)); return true; }
-      catch { onError('端末に保存できません。読了・コメントの記録・ページ・ログイン状態は、閉じると失われます。'); return false; }
+      if (write()) return true;
+      // 入りきらないときは控えだけを捨てて、ほかの記録（未送信の読了など）を残す
+      if (state.snapshot) { state.snapshot = null; if (write()) return true; }
+      onError('端末に保存できません。読了・コメントの記録・ページ・合言葉は、閉じると失われます。');
+      return false;
     },
-    clearReading() { state.folders = {}; state.pages = {}; state.panelWidth = 50; this.save(); },
+    saveSnapshot(library, feedLog, at = Date.now()) {
+      const previous = state.snapshot;
+      state.snapshot = { library, feedLog: Array.isArray(feedLog) ? feedLog : [], at };
+      if (write()) return true;
+      state.snapshot = null;
+      if (!write()) { state.snapshot = previous; return false; }
+      return false;
+    },
+    clearReading() { state.pages = {}; state.panelWidth = 50; this.save(); },
     page(id) { return Math.max(1, Math.floor(Number(state.pages[id]) || 1)); },
     setPage(id, page) { if (state.pages[id] !== page) { state.pages[id] = page; this.save(); } },
   };
