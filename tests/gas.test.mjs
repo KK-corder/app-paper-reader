@@ -1,0 +1,145 @@
+// Apps Script（gas/Code.gs）の決まりを、Google のサービスを作り物に置きかえて確かめる
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const SOURCE = readFileSync(new URL('../gas/Code.gs', import.meta.url), 'utf8');
+const SECRET = 'test-secret-0123456789abcdefghijklmnop';
+
+const iter = list => { let i = 0; return { hasNext: () => i < list.length, next: () => list[i++] }; };
+function makeDrive() {
+  let n = 0;
+  const files = new Map();
+  const folder = (id, name, parent) => ({
+    id, name, parent, getId: () => id, isTrashed: () => false,
+    getFoldersByName: x => iter([...folders.values()].filter(f => f.parent === id && f.name === x)),
+    getFilesByName: x => iter([...files.values()].filter(f => f.parent === id && f.name === x)),
+    createFile(a, content, mime) {
+      const blob = typeof a === 'string' ? { name: a, text: content, bytes: [...Buffer.from(content)], mime } : a;
+      const f = file(`new-${++n}`, blob.name, id, blob.bytes ?? [...Buffer.from(blob.text)], blob.mime ?? mime);
+      return f;
+    },
+  });
+  const file = (id, name, parent, bytes, mime = 'application/json') => {
+    const f = { id, name, parent, bytes, mime, writes: 0,
+      getId: () => id, isTrashed: () => false, getSize: () => f.bytes.length,
+      getParents: () => iter([folders.get(f.parent)].filter(Boolean)),
+      getBlob: () => ({ getDataAsString: () => Buffer.from(f.bytes).toString('utf8'), getBytes: () => f.bytes, getContentType: () => f.mime }),
+      setContent: t => { f.bytes = [...Buffer.from(t)]; f.writes++; } };
+    files.set(id, f); return f;
+  };
+  const folders = new Map();
+  for (const [id, name, parent] of [['root', 'root', null], ['survey', 'survey', 'root'], ['reader', '_reader', 'survey'], ['figs', 'figures', 'reader'], ['other', 'private', 'root']]) folders.set(id, folder(id, name, parent));
+  return { files, folders, file, DriveApp: { getFolderById: id => folders.get(id), getFileById: id => { if (!files.has(id)) throw new Error('none'); return files.get(id); } } };
+}
+
+function boot(props = { READER_SECRET: SECRET, SURVEY_FOLDER_ID: 'survey' }) {
+  const drive = makeDrive();
+  const logs = [];
+  const context = vm.createContext({
+    DriveApp: drive.DriveApp,
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] ?? null }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    Utilities: {
+      base64Encode: b => Buffer.from(b).toString('base64'),
+      base64Decode: s => [...Buffer.from(s, 'base64')].map(x => (x > 127 ? x - 256 : x)),
+      newBlob: (bytes, mime, name) => ({ bytes: bytes.map(x => x & 0xff), mime, name }),
+    },
+    ContentService: { MimeType: { JSON: 'json' }, createTextOutput: t => ({ text: t, setMimeType() { return this; } }) },
+    console: { log: (...a) => logs.push(a.join(' ')) },
+    Array, JSON, String, Date, Math, Object, Error, isNaN,
+  });
+  vm.runInContext(SOURCE, context);
+  const call = body => JSON.parse(context.doPost({ postData: { contents: JSON.stringify(body) } }).text);
+  return { ...drive, call, logs, context };
+}
+
+test('合言葉: 違う・空・短い設定・未設定は中身を返さない。GET は何も返さない', () => {
+  const app = boot();
+  app.file('papers', 'papers.json', 'reader', [...Buffer.from('{"papers":[{"id":"p"}]}')]);
+  for (const key of ['', 'test-secret-0123456789abcdefghijklmnoq', SECRET + 'x', SECRET.slice(0, -1), undefined]) {
+    assert.deepEqual(app.call({ key, op: 'library' }), { ok: false, error: 'bad-key' }, String(key));
+  }
+  assert.deepEqual(app.call({ key: SECRET, op: 'library' }), { ok: true, data: { papers: [{ id: 'p' }] } });
+  assert.deepEqual(boot({ READER_SECRET: 'short', SURVEY_FOLDER_ID: 'survey' }).call({ key: 'short', op: 'library' }), { ok: false, error: 'not-configured' });
+  assert.deepEqual(boot({ READER_SECRET: SECRET }).call({ key: SECRET, op: 'library' }), { ok: false, error: 'not-configured' });
+  assert.deepEqual(JSON.parse(app.context.doGet().text), { ok: false, error: 'post-only' });
+  assert.deepEqual(app.call({ key: SECRET, op: 'deleteEverything' }), { ok: false, error: 'bad-request' });
+});
+
+test('追記: 3 つの記録だけ・形をそろえる・同じ記録は足さない・壊れていたら上書きしない', () => {
+  const app = boot();
+  const r = { id: 'p1', read_status: '読了', at: '2026-12-08T09:00:00+09:00', extra: 'x' };
+  assert.deepEqual(app.call({ key: SECRET, op: 'append', name: 'reading_log.json', event: r }), { ok: true, added: true });
+  const log = [...app.files.values()].find(f => f.name === 'reading_log.json');
+  assert.equal(log.parent, 'reader');
+  assert.deepEqual(JSON.parse(Buffer.from(log.bytes)), { events: [{ id: 'p1', read_status: '読了', at: '2026-12-08T09:00:00+09:00' }] });
+  // 返事が消えて同じ記録をもう一度送っても、二重にならない
+  assert.deepEqual(app.call({ key: SECRET, op: 'append', name: 'reading_log.json', event: r }), { ok: true, added: false });
+  // 前の行・ほかの欄は残る
+  log.bytes = [...Buffer.from(JSON.stringify({ events: [{ id: 'old', read_status: '未読', at: '2026-12-01T09:00:00+09:00', note: 'keep' }] }))];
+  app.call({ key: SECRET, op: 'append', name: 'reading_log.json', event: r });
+  assert.deepEqual(JSON.parse(Buffer.from(log.bytes)).events.map(e => e.id), ['old', 'p1']);
+  assert.equal(JSON.parse(Buffer.from(log.bytes)).events[0].note, 'keep');
+  // 壊れた記録は上書きしない
+  log.bytes = [...Buffer.from('{not json')]; const writes = log.writes;
+  assert.deepEqual(app.call({ key: SECRET, op: 'append', name: 'reading_log.json', event: r }), { ok: false, error: 'corrupt-log' });
+  assert.equal(log.writes, writes);
+  log.bytes = [...Buffer.from('{"rows":[]}')];
+  assert.deepEqual(app.call({ key: SECRET, op: 'append', name: 'reading_log.json', event: r }), { ok: false, error: 'corrupt-log' });
+  // ほかのファイル・形の違う記録は断る
+  assert.deepEqual(app.call({ key: SECRET, op: 'append', name: 'papers.json', event: r }), { ok: false, error: 'not-allowed' });
+  assert.deepEqual(app.call({ key: SECRET, op: 'append', name: 'reading_log.json', event: { ...r, at: '2026-12-08T00:00:00Z' } }), { ok: false, error: 'bad-event' });
+  assert.deepEqual(app.call({ key: SECRET, op: 'append', name: 'comment_log.json', event: { id: 'p1', comment: 'あ'.repeat(1001), at: r.at } }), { ok: false, error: 'bad-event' });
+  assert.deepEqual(app.call({ key: SECRET, op: 'append', name: 'comment_log.json', event: { id: 'p1', comment: 'あ'.repeat(1000), at: r.at } }), { ok: true, added: true });
+});
+
+test('フィードの記録: # の付いた key の見送り・PDF を入れる記録がそのまま残る。壊れた行があれば読まない', () => {
+  const app = boot();
+  const skip = { key: 'abc#2', action: 'skip', at: '2026-12-08T07:50:00+09:00' };
+  const pdf = { key: 'abc#2', action: 'pdf', at: '2026-12-08T08:00:00+09:00', name: 'X.pdf', drive_id: 'd1' };
+  assert.equal(app.call({ key: SECRET, op: 'append', name: 'feed_log.json', event: skip }).ok, true);
+  assert.equal(app.call({ key: SECRET, op: 'append', name: 'feed_log.json', event: pdf }).ok, true);
+  assert.deepEqual(app.call({ key: SECRET, op: 'feedLog' }), { ok: true, events: [skip, pdf] });
+  assert.deepEqual(app.call({ key: SECRET, op: 'append', name: 'feed_log.json', event: { ...pdf, drive_id: '' } }), { ok: false, error: 'bad-event' });
+  const log = [...app.files.values()].find(f => f.name === 'feed_log.json');
+  log.bytes = [...Buffer.from(JSON.stringify({ events: [skip, { key: 'x' }] }))];
+  assert.deepEqual(app.call({ key: SECRET, op: 'feedLog' }), { ok: false, error: 'corrupt-log' });
+  assert.deepEqual(app.call({ key: SECRET, op: 'append', name: 'feed_log.json', event: pdf }), { ok: false, error: 'corrupt-log' });
+  assert.deepEqual(boot().call({ key: SECRET, op: 'feedLog' }), { ok: true, events: [] });
+});
+
+test('ファイルを読む: survey・_reader・figures の直下だけ。外のファイルは断る', () => {
+  const app = boot();
+  app.file('pdf1', 'A.pdf', 'survey', [...Buffer.from('%PDF-1.7 a')], 'application/pdf');
+  app.file('fig1', 'f.png', 'figs', [1, 2, 3], 'image/png');
+  app.file('secret', 'diary.txt', 'other', [...Buffer.from('mine')], 'text/plain');
+  assert.deepEqual(app.call({ key: SECRET, op: 'file', id: 'pdf1' }), { ok: true, mimeType: 'application/pdf', data: Buffer.from('%PDF-1.7 a').toString('base64') });
+  assert.equal(app.call({ key: SECRET, op: 'file', id: 'fig1' }).mimeType, 'image/png');
+  assert.deepEqual(app.call({ key: SECRET, op: 'file', id: 'secret' }), { ok: false, error: 'not-allowed' });
+  assert.deepEqual(app.call({ key: SECRET, op: 'file', id: 'nope' }), { ok: false, error: 'not-found' });
+  assert.equal(app.call({ key: SECRET, op: 'findPdf', name: 'A.pdf' }).id, 'pdf1');
+  assert.equal(app.call({ key: SECRET, op: 'findPdf', name: '../A.pdf' }).id, null);
+});
+
+test('PDF を入れる: survey 直下に、同じ名前がなく、中身が PDF のときだけ作る', () => {
+  const app = boot();
+  const data = Buffer.from('%PDF-1.4 fictional').toString('base64');
+  const made = app.call({ key: SECRET, op: 'putPdf', name: 'New.pdf', data });
+  assert.equal(made.ok, true); assert.equal(made.added, true);
+  const f = app.files.get(made.id);
+  assert.equal(f.parent, 'survey'); assert.equal(Buffer.from(f.bytes).toString(), '%PDF-1.4 fictional');
+  assert.deepEqual(app.call({ key: SECRET, op: 'putPdf', name: 'New.pdf', data }), { ok: true, id: made.id, added: false });
+  assert.deepEqual(app.call({ key: SECRET, op: 'putPdf', name: 'Bad.pdf', data: Buffer.from('<html>').toString('base64') }), { ok: false, error: 'not-pdf' });
+  assert.deepEqual(app.call({ key: SECRET, op: 'putPdf', name: 'sub/x.pdf', data }), { ok: false, error: 'bad-request' });
+  assert.deepEqual(app.call({ key: SECRET, op: 'putPdf', name: 'x.txt', data }), { ok: false, error: 'bad-request' });
+});
+
+test('合言葉・中身をログに書かない', () => {
+  const app = boot();
+  app.call({ key: SECRET, op: 'append', name: 'comment_log.json', event: { id: 'p', comment: '秘密のメモ', at: '2026-12-08T09:00:00+09:00' } });
+  app.call({ key: 'wrong', op: 'library' });
+  assert.ok(!app.logs.some(l => l.includes(SECRET) || l.includes('秘密のメモ')));
+  assert.ok(!SOURCE.includes('console.log') && !SOURCE.includes('Logger.log'));
+});

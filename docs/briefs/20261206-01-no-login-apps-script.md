@@ -93,3 +93,15 @@ iPhone のアプリ ──(合言葉つき)──▶ Apps Script のウェブア
 - 今の通信: `js/drive.mjs`（Drive に直接）・`js/login.mjs`（OAuth）
 - ファイルの形の正: `AGENTS.md` に挙げた要件のファイル
 - Google のログインで分かったこと: `/Users/kakeru/Dev/.claude/skills/mobile-pwa/references/google-oauth.md`
+
+## 追記（2026-12-08 Claude）: Apps Script の側はできた
+
+- `gas/Code.gs`（テスト `tests/gas.test.mjs` 6 件）と手順書 `docs/setup-apps-script.md` は Claude が作った。**残りはアプリの側の「2. アプリの変更」だけ**。Codex は `gas/Code.gs` の決まりを変えずに、アプリをこの通信の形に合わせる（変えたいときは止めて報告）
+- 通信の形: `POST <APPS_SCRIPT_URL>`、`Content-Type: text/plain`（事前確認を起こさない）、本文は JSON `{ "key": <合言葉>, "op": ..., ... }`。合言葉は本文に入れる（URL・履歴・ログに残さないため）。返事は JSON
+  - `library` → `{ ok, data: papers.json の中身 }`
+  - `feedLog` → `{ ok, events }`（ファイルがなければ `[]`）
+  - `append` `{ name: 'reading_log.json'|'feed_log.json'|'comment_log.json', event }` → `{ ok, added }`（同じ記録があれば `added: false`。形は Apps Script でもそろえる）
+  - `findPdf` `{ name }` → `{ ok, id|null }`（survey 直下）
+  - `file` `{ id }` → `{ ok, mimeType, data: base64 }`（survey・_reader・_reader/figures の直下だけ。30MB まで）
+  - `putPdf` `{ name, data: base64 }` → `{ ok, id, added }`（survey 直下・同名がないときだけ・先頭が `%PDF-`）
+  - 失敗は `{ ok: false, error }`。`bad-key`（合言葉が違う → 画面に「合言葉つきのリンクを開き直してください」）・`not-configured`・`corrupt-log`（上書きせず止めた）・`not-found`・`not-allowed`・`too-large`・`not-pdf`・`busy`・`bad-event`・`bad-request`
