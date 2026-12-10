@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { startApp } from '../js/app.mjs';
-import { SCRIPT_URL, TEST_KEY } from './support/apps-script.mjs';
+import { appsScript, SCRIPT_URL, TEST_KEY } from './support/apps-script.mjs';
 import { makeDOM } from './support/dom.mjs';
 import { readingDrive, savedSession } from './support/reading-drive.mjs';
 
@@ -140,6 +140,34 @@ test('opening the key link once saves the key, removes it from the URL and histo
   assert.ok(!JSON.stringify([...dom.storage.values()]).includes('accessToken'));
   app.dispose();
 });
+
+for (const fragment of [
+  'test-secret-AAAAAAAAAAAAAAAAA+BBBB/CC==',
+  'test-secret-AAAAAAAAAAAAAAAAA%2BBBBB%2FCC%3D%3D',
+  '%20%20test-secret-AAAAAAAAAAAAAAAAA+BBBB/CC==%20%20',
+]) {
+  test(`key link preserves base64 symbols and trims surrounding spaces: ${fragment}`, async () => {
+    const secret = 'test-secret-AAAAAAAAAAAAAAAAA+BBBB/CC==';
+    const dom = makeDOM('');
+    dom.window.location.hash = '#other=a+b&key=' + fragment;
+    const replaced = [];
+    dom.window.history.replaceState = (...args) => {
+      replaced.push(args[2]);
+      dom.window.location.hash = new URL(args[2], dom.window.location.origin).hash;
+    };
+    const server = appsScript({ library: realLibrary(), secret });
+    const app = await startApp({ ...dom, Viewer, scriptUrl: SCRIPT_URL, fetcher: server.fetcher });
+    try {
+      assert.equal(app.store.state.key, secret);
+      assert.equal(JSON.parse(dom.storage.get('paper-reader-v1')).key, secret);
+      assert.deepEqual(replaced, ['/PaperReader/']);
+      assert.equal(dom.window.location.hash, '');
+      assert.equal(dom.$('list-view').hidden, false);
+      assert.equal(dom.$('paper-list').children.length, 1);
+      assert.ok(server.requests.every(r => r.key === secret));
+    } finally { app.dispose(); }
+  });
+}
 
 test('the last contents show before the network answers; new contents replace them; a wrong key keeps them and asks for the link', async () => {
   const dom = makeDOM('');

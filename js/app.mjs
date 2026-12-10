@@ -89,8 +89,9 @@ export function renderInformation(document, paper, summary, details, clipboard) 
 export function takeKey(location, history, store) {
   const params = new URLSearchParams(location.hash.replace(/^#/, ''));
   if (!params.has('key')) return false;
+  // 合言葉だけはフォームの空白変換をせず、URL に直接入れた + を保つ。
+  const key = new URLSearchParams(location.hash.replace(/^#/, '').replace(/\+/g, '%2B')).get('key').trim();
   history.replaceState(null, '', location.pathname + location.search);
-  const key = params.get('key').trim();
   if (!key) return false;
   store.state.key = key;
   store.save();

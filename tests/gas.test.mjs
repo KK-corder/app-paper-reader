@@ -34,13 +34,13 @@ function makeDrive() {
   return { files, folders, file, DriveApp: { getFolderById: id => folders.get(id), getFileById: id => { if (!files.has(id)) throw new Error('none'); return files.get(id); } } };
 }
 
-function boot(props = { READER_SECRET: SECRET, SURVEY_FOLDER_ID: 'survey' }) {
+function boot(props = { READER_SECRET: SECRET, SURVEY_FOLDER_ID: 'survey' }, lock = { tryLock: () => true, releaseLock() {} }) {
   const drive = makeDrive();
   const logs = [];
   const context = vm.createContext({
     DriveApp: drive.DriveApp,
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] ?? null }) },
-    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    LockService: { getScriptLock: () => lock },
     Utilities: {
       base64Encode: b => Buffer.from(b).toString('base64'),
       base64Decode: s => [...Buffer.from(s, 'base64')].map(x => (x > 127 ? x - 256 : x)),
@@ -142,4 +142,78 @@ test('合言葉・中身をログに書かない', () => {
   app.call({ key: 'wrong', op: 'library' });
   assert.ok(!app.logs.some(l => l.includes(SECRET) || l.includes('秘密のメモ')));
   assert.ok(!SOURCE.includes('console.log') && !SOURCE.includes('Logger.log'));
+});
+
+for (const [name, value] of [
+  ['reading_log.json', { read_status: '未読' }],
+  ['comment_log.json', { comment: '' }],
+]) {
+  test(`${name}: invalid existing rows stop writes; previous-version rows remain appendable`, () => {
+    const app = boot();
+    // 前の版の作り物と同じ形（日本時間・ミリ秒つき）。空コメントは削除の記録。
+    const old = { id: 'old', ...value, at: '2026-10-30T21:00:00.000+09:00', note: 'keep' };
+    const event = { id: 'new', ...value, at: '2026-12-10T09:00:00+09:00' };
+    const call = () => app.call({ key: SECRET, op: 'append', name, event });
+    const log = app.file('log', name, 'reader', []);
+    const missing = Object.keys(event).map(key => {
+      const row = { ...event }; delete row[key]; return row;
+    });
+    const invalid = [null, ...missing, { ...event, id: 123 }, { ...event, at: 'invalid' },
+      { ...event, ...('comment' in value ? { comment: null } : { read_status: 'other' }) }];
+    for (const row of invalid) {
+      // 同じイベントが先にあっても、後続の壊れた行を見逃さない。
+      const bytes = [...Buffer.from(JSON.stringify({ events: [event, row] }))];
+      log.bytes = [...bytes];
+      assert.deepEqual(call(), { ok: false, error: 'corrupt-log' });
+      assert.equal(log.writes, 0);
+      assert.deepEqual(log.bytes, bytes);
+    }
+    log.bytes = [...Buffer.from(JSON.stringify({ events: [old], extra: 'keep' }))];
+    assert.deepEqual(call(), { ok: true, added: true });
+    assert.deepEqual(JSON.parse(Buffer.from(log.bytes)), { events: [old, event], extra: 'keep' });
+    assert.deepEqual(call(), { ok: true, added: false });
+    assert.equal(log.writes, 1);
+  });
+}
+
+test('lock: acquisition failure writes nothing; success, rejection and exception always release it', () => {
+  for (const name of ['reading_log.json', 'comment_log.json', 'feed_log.json', 'New.pdf']) {
+    let available = false;
+    let held = false;
+    const trace = [];
+    const lock = {
+      tryLock(timeout) { assert.equal(timeout, 20000); trace.push('acquire'); held = available; return held; },
+      releaseLock() { assert.equal(held, true); trace.push('release'); held = false; },
+    };
+    const app = boot(undefined, lock);
+    const event = { id: 'p', read_status: '読了', comment: '', key: 'feed', action: 'skip', at: '2026-12-10T09:00:00+09:00' };
+    const request = name.endsWith('.pdf')
+      ? { op: 'putPdf', name, data: Buffer.from('%PDF-1.4 fictional').toString('base64') }
+      : { op: 'append', name, event };
+    const call = () => app.call({ key: SECRET, ...request });
+    assert.deepEqual(call(), { ok: false, error: 'busy' });
+    assert.equal(app.files.size, 0);
+    assert.deepEqual(trace, ['acquire']);
+    available = true;
+    const folder = app.folders.get(name.endsWith('.pdf') ? 'survey' : 'reader');
+    const create = folder.createFile;
+    folder.createFile = (...args) => { assert.equal(held, true); trace.push('write'); return create(...args); };
+    trace.length = 0;
+    assert.equal(call().ok, true);
+    assert.deepEqual(trace, ['acquire', 'write', 'release']);
+    assert.equal(held, false);
+    trace.length = 0;
+    assert.deepEqual(call(), name.endsWith('.pdf')
+      ? { ok: true, id: 'new-1', added: false } : { ok: true, added: false });
+    assert.deepEqual(trace, ['acquire', 'release']);
+    trace.length = 0;
+    const invalid = { ...request, event: null, data: null };
+    assert.equal(app.call({ key: SECRET, ...invalid }).ok, false);
+    assert.deepEqual(trace, ['acquire', 'release']);
+    trace.length = 0;
+    folder.getFilesByName = () => { assert.equal(held, true); throw new Error('simulated Drive failure'); };
+    assert.deepEqual(call(), { ok: false, error: 'failed' });
+    assert.deepEqual(trace, ['acquire', 'release']);
+    assert.equal(held, false);
+  }
 });

@@ -136,7 +136,7 @@ function append_(reader, name, event) {
   }
   var log;
   try { log = JSON.parse(file.getBlob().getDataAsString('UTF-8')); } catch (err) { return { ok: false, error: 'corrupt-log' }; }
-  if (!log || !Array.isArray(log.events) || (name === 'feed_log.json' && !log.events.every(validFeedEvent_))) return { ok: false, error: 'corrupt-log' };
+  if (!log || !Array.isArray(log.events) || !log.events.every(function (e) { return shapeEvent_(name, e) !== null; })) return { ok: false, error: 'corrupt-log' };
   // 前の書き込みの返事が途中で消えても、同じ記録を二重にしない
   for (var i = 0; i < log.events.length; i++) if (log.events[i] && sameEvent_(log.events[i], row)) return { ok: true, added: false };
   log.events.push(row);
