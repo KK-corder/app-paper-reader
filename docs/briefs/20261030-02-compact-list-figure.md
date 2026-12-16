@@ -4,7 +4,7 @@
 
 - **プロジェクト**: `/Users/kakeru/Dev/4_アプリ/PaperReader`
 - **出典**: 本人 2026-10-30「論文数が非常に多いので、もっとたくさんの論文を一覧で見られるようにしてほしい。わかりやすさは大事にしたまま」「その論文の Figure 1 を一緒に載せるようにしてほしい。一瞬でなんの論文かわかるようになるから」。本人が選んだ形: **図つきの詰めた行**（表にはしない）・**今のカードの形は残さない**（切り替えなし）
-- **Mac 側の依頼**: `/Users/kakeru/Dev/_system/docs/20261030-論文リーダー-Figure1要件.md`（`papers[].figure` と `_reader/figures/` の形。**§2 が正**）。アプリはそれを待たずに作れる（`figure` が無い papers.json でも動くこと）
+- **Mac 側の依頼**: `/Users/kakeru/Dev/4_アプリ/PaperReader/docs/20261030-論文リーダー-Figure1要件.md`（`papers[].figure` と `_reader/figures/` の形。**§2 が正**）。アプリはそれを待たずに作れる（`figure` が無い papers.json でも動くこと）
 - **委任設定**: effort=`high` / model=既定
 
 ## 目的

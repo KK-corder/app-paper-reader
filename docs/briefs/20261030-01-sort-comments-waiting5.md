@@ -4,7 +4,7 @@
 
 - **プロジェクト**: `/Users/kakeru/Dev/4_アプリ/PaperReader`
 - **出典**: 本人 2026-10-29「使ってみての修正 3 点」。並び替えは「最初なので 2 つで」（★ の数・追加順）。コメントは「一覧の各論文に、著者名などと一緒にコメントも出す」。2026-10-30 本人と決定: 並び替えは選んだ順だけで並べる（未読を先にしない）／コメントは一覧の論文（`papers[]`）だけ、フィードの論文には付けない
-- **Mac 側の依頼**: `/Users/kakeru/Dev/_system/docs/20261030-論文リーダー-追加日とコメント要件.md`（`papers[]` の `added`・`comment` と、`_reader/comment_log.json` の形。**§2・§3 が正**）
+- **Mac 側の依頼**: `/Users/kakeru/Dev/4_アプリ/PaperReader/docs/20261030-論文リーダー-追加日とコメント要件.md`（`papers[]` の `added`・`comment` と、`_reader/comment_log.json` の形。**§2・§3 が正**）
 - **委任設定**: effort=`high` / model=既定
 
 ## 目的

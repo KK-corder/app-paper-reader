@@ -3,7 +3,7 @@
 > 種別: 機能の変更（公開済みの読了ボタンの挙動）。Claude が作成し Codex に渡す実装仕様。
 
 - **プロジェクト**: `/Users/kakeru/Dev/4_アプリ/PaperReader`
-- **出典**: WorkSpace 側から 2026-10-24 の伝言（Mac の反映処理 `apply_reading_log.py`・launchd `com.kakeru.paper-reader-sync` を作り、本物の 1 件で確認済み）。取り決めの正は `/Users/kakeru/Dev/_system/docs/20261024-論文リーダー-読了の同期要件.md` §3（今回 Claude が追記した）。元のブリーフ `docs/briefs/20261024-02-read-button.md`
+- **出典**: WorkSpace 側から 2026-10-24 の伝言（Mac の反映処理 `apply_reading_log.py`・launchd `com.kakeru.paper-reader-sync` を作り、本物の 1 件で確認済み）。取り決めの正は `/Users/kakeru/Dev/4_アプリ/PaperReader/docs/20261024-論文リーダー-読了の同期要件.md` §3（今回 Claude が追記した）。元のブリーフ `docs/briefs/20261024-02-read-button.md`
 - **委任設定**: effort=`medium` / model=既定
 
 ## 目的

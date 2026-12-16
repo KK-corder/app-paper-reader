@@ -15,7 +15,7 @@ iPhone で PDF と要約を並べて論文を読む PWA
 
 本人が iPhone を横に持ち、左で論文の PDF を、右で要約と基本情報（Notion の論文 DB に載せているもの）を見ながら読むための PWA。App Store には出さず、Safari でホーム画面に追加して使う。
 データは Mac が毎朝 Google ドライブに書き出す `survey/_reader/papers.json` と、`survey/` の PDF を、本人の Google アカウントで動く Apps Script（`gas/Code.gs`）を通して読む（アプリは合言葉つきで頼み、Google のログインは要らない）。PDF の追加と読了・フィード・コメントの記録だけを書き込む。ほかのサーバーは置かない。
-要件は `/Users/kakeru/Dev/_system/docs/20261024-論文リーダー要件.md`。段階2で今日の一本と PDF を入れる流れを追加。
+要件は `/Users/kakeru/Dev/4_アプリ/PaperReader/docs/20261024-論文リーダー要件.md`。段階2で今日の一本と PDF を入れる流れを追加。
 
 ## 使い方
 
