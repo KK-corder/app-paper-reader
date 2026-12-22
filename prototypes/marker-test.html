@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>マーカーの付け方の試作（論文リーダー）</title>
+<style>
+  :root { color-scheme: light; --bar: 52px; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 -apple-system, "Hiragino Sans", sans-serif; background: #ececec; color: #222; }
+  header { position: sticky; top: 0; z-index: 10; height: var(--bar); display: flex; gap: 8px; align-items: center;
+    padding: 0 10px; background: #fff; border-bottom: 1px solid #ddd; overflow-x: auto; white-space: nowrap; }
+  header button, header label { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid #ccc; background: #fff; }
+  header button[aria-pressed="true"] { background: #222; color: #fff; border-color: #222; }
+  header .colors button { width: 30px; height: 30px; padding: 0; border-radius: 50%; }
+  header .colors button[aria-pressed="true"] { outline: 3px solid #222; outline-offset: 2px; background: var(--c); }
+  #hint { padding: 8px 12px; font-size: 13px; color: #555; }
+  #pages { padding: 8px; display: grid; gap: 10px; justify-content: center; }
+  .page { position: relative; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+  .page canvas { display: block; }
+  .marks { position: absolute; inset: 0; pointer-events: none; }
+  .marks div { position: absolute; mix-blend-mode: multiply; border-radius: 2px; }
+  .draw .page { touch-action: none; }
+  .draw .textLayer { pointer-events: none; }
+  #list { padding: 12px; background: #fff; border-top: 1px solid #ddd; }
+  #list li { margin: 6px 0; }
+  #list li span { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+  /* pdf.js 4.x の文字の層（pdf_viewer.css の該当部分） */
+  .textLayer { position: absolute; text-align: initial; inset: 0; overflow: clip; opacity: 1; line-height: 1;
+    -webkit-text-size-adjust: none; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; z-index: 1;
+    --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
+  .textLayer span, .textLayer br { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
+  .textLayer span.markedContent { top: 0; height: 0; }
+  .textLayer ::selection { background: rgba(0, 90, 255, .25); }
+  .textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; user-select: none; }
+  .textLayer.selecting .endOfContent { top: 0; }
+</style>
+</head>
+<body>
+<header>
+  <button id="mode-select" aria-pressed="true">A 文字を選ぶ</button>
+  <button id="mode-draw" aria-pressed="false">B なぞる</button>
+  <span class="colors">
+    <button data-color="#ffe14d" style="--c:#ffe14d;background:#ffe14d" aria-pressed="true" title="黄"></button>
+    <button data-color="#7fc4ff" style="--c:#7fc4ff;background:#7fc4ff" aria-pressed="false" title="青"></button>
+    <button data-color="#ff8f8f" style="--c:#ff8f8f;background:#ff8f8f" aria-pressed="false" title="赤"></button>
+  </span>
+  <button id="add" >選んだ所に付ける</button>
+  <label>PDF を選ぶ<input id="file" type="file" accept="application/pdf" hidden></label>
+</header>
+<p id="hint"></p>
+<main id="pages"></main>
+<section id="list"><strong>付けた文（ここに出る文字を、あとで「手本の文」に並べられる）</strong><ol id="items"></ol></section>
+<script type="module">
+const pdfjs = await import('../vendor/pdfjs/pdf.min.mjs');
+pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
+const $ = id => document.getElementById(id);
+const pagesEl = $('pages');
+let mode = 'select', color = '#ffe14d', pages = [];
+const marks = []; // { page, color, rects: [[x,y,w,h] PDF の単位], text }
+
+const hints = {
+  select: 'A: 文字を長押しして選び、端をつまんで範囲を広げ、上の「選んだ所に付ける」を押す。',
+  draw: 'B: 付けたい所を指でなぞって四角を描く（この間はスクロールしない）。中の文字を拾って下に出す。'
+};
+function setMode(next) {
+  mode = next;
+  $('mode-select').setAttribute('aria-pressed', String(mode === 'select'));
+  $('mode-draw').setAttribute('aria-pressed', String(mode === 'draw'));
+  $('add').hidden = mode !== 'select';
+  document.body.classList.toggle('draw', mode === 'draw');
+  $('hint').textContent = hints[mode];
+}
+$('mode-select').onclick = () => setMode('select');
+$('mode-draw').onclick = () => setMode('draw');
+for (const b of document.querySelectorAll('.colors button')) b.onclick = () => {
+  color = b.dataset.color;
+  for (const o of document.querySelectorAll('.colors button')) o.setAttribute('aria-pressed', String(o === b));
+};
+
+async function open(data) {
+  pagesEl.replaceChildren(); pages = []; marks.length = 0; renderList();
+  const doc = await pdfjs.getDocument({ data, cMapUrl: '../vendor/pdfjs/cmaps/', cMapPacked: true, standardFontDataUrl: '../vendor/pdfjs/standard_fonts/' }).promise;
+  const width = Math.min(pagesEl.clientWidth - 16, 900);
+  for (let n = 1; n <= Math.min(doc.numPages, 6); n++) {
+    const page = await doc.getPage(n);
+    const base = page.getViewport({ scale: 1 });
+    const scale = width / base.width;
+    const viewport = page.getViewport({ scale });
+    const box = document.createElement('div');
+    box.className = 'page';
+    box.style.width = viewport.width + 'px'; box.style.height = viewport.height + 'px';
+    box.style.setProperty('--scale-factor', scale);
+    box.style.setProperty('--total-scale-factor', scale);
+    const ratio = Math.min(devicePixelRatio || 1, 2);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(viewport.width * ratio); canvas.height = Math.ceil(viewport.height * ratio);
+    canvas.style.width = viewport.width + 'px'; canvas.style.height = viewport.height + 'px';
+    const layer = document.createElement('div'); layer.className = 'marks';
+    const text = document.createElement('div'); text.className = 'textLayer';
+    box.append(canvas, layer, text);
+    pagesEl.append(box);
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport, transform: ratio === 1 ? null : [ratio, 0, 0, ratio, 0, 0] }).promise;
+    const content = await page.getTextContent();
+    await new pdfjs.TextLayer({ textContentSource: content, container: text, viewport }).render();
+    const info = { n, box, layer, text, scale, viewport, content };
+    pages.push(info);
+    attachDraw(info);
+  }
+}
+
+function pageOf(node) { return pages.find(p => p.box.contains(node.nodeType === 1 ? node : node.parentNode)); }
+function addMark(page, rects, textValue) {
+  marks.push({ page: page.n, color, rects, text: textValue.replace(/\s+/g, ' ').trim() });
+  drawMarks(page); renderList();
+}
+function drawMarks(page) {
+  page.layer.replaceChildren();
+  for (const m of marks.filter(m => m.page === page.n)) for (const [x, y, w, h] of m.rects) {
+    const d = document.createElement('div');
+    Object.assign(d.style, { left: x * page.scale + 'px', top: y * page.scale + 'px', width: w * page.scale + 'px', height: h * page.scale + 'px', background: m.color });
+    page.layer.append(d);
+  }
+}
+function renderList() {
+  $('items').replaceChildren(...marks.map(m => {
+    const li = document.createElement('li');
+    const dot = document.createElement('span'); dot.style.background = m.color;
+    li.append(dot, `p.${m.page}  ${m.text || '（文字を拾えなかった）'}`);
+    return li;
+  }));
+}
+
+// A: 選んだ文字に付ける
+$('add').onclick = () => {
+  const sel = getSelection();
+  if (!sel || sel.isCollapsed) { $('hint').textContent = '先に文字を選んでください。'; return; }
+  const range = sel.getRangeAt(0);
+  const page = pageOf(range.startContainer);
+  if (!page) return;
+  const origin = page.box.getBoundingClientRect();
+  const rects = [...range.getClientRects()].filter(r => r.width > 1 && r.height > 1)
+    .map(r => [(r.left - origin.left) / page.scale, (r.top - origin.top) / page.scale, r.width / page.scale, r.height / page.scale]);
+  addMark(page, rects, sel.toString());
+  sel.removeAllRanges();
+  $('hint').textContent = hints.select;
+};
+
+// B: なぞった四角に付け、中の文字を位置から拾う
+function attachDraw(page) {
+  let start = null, ghost = null;
+  const point = e => { const o = page.box.getBoundingClientRect(); return [(e.clientX - o.left) / page.scale, (e.clientY - o.top) / page.scale]; };
+  page.box.addEventListener('pointerdown', e => {
+    if (mode !== 'draw') return;
+    start = point(e); page.box.setPointerCapture(e.pointerId);
+    ghost = document.createElement('div'); ghost.style.background = color; page.layer.append(ghost);
+  });
+  page.box.addEventListener('pointermove', e => {
+    if (!start || !ghost) return;
+    const [x, y] = point(e);
+    Object.assign(ghost.style, { left: Math.min(x, start[0]) * page.scale + 'px', top: Math.min(y, start[1]) * page.scale + 'px',
+      width: Math.abs(x - start[0]) * page.scale + 'px', height: Math.abs(y - start[1]) * page.scale + 'px' });
+  });
+  page.box.addEventListener('pointerup', e => {
+    if (!start) return;
+    const [x, y] = point(e);
+    const rect = [Math.min(x, start[0]), Math.min(y, start[1]), Math.abs(x - start[0]), Math.abs(y - start[1])];
+    start = null; ghost?.remove(); ghost = null;
+    if (rect[2] < 4 || rect[3] < 4) return;
+    addMark(page, [rect], textInRect(page, rect));
+  });
+}
+function textInRect(page, [x, y, w, h]) {
+  const height = page.viewport.height / page.scale;
+  return page.content.items.filter(it => it.str).filter(it => {
+    const left = it.transform[4], top = height - it.transform[5] - (it.height || 0);
+    const cx = left + (it.width || 0) / 2, cy = top + (it.height || 0) / 2;
+    return cx >= x && cx <= x + w && cy >= y && cy <= y + h;
+  }).map(it => it.str).join(' ');
+}
+
+$('file').onchange = async () => { const f = $('file').files?.[0]; if (f) await open(new Uint8Array(await f.arrayBuffer())); };
+setMode('select');
+const res = await fetch('../demo/reader-demo.pdf');
+await open(new Uint8Array(await res.arrayBuffer()));
+</script>
+</body>
+</html>
