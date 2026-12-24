@@ -15,6 +15,7 @@
   header .colors button { width: 30px; height: 30px; padding: 0; border-radius: 50%; }
   header .colors button[aria-pressed="true"] { outline: 3px solid #222; outline-offset: 2px; background: var(--c); }
   #hint { padding: 8px 12px; font-size: 13px; color: #555; }
+  #text-info { padding: 0 12px 8px; font-size: 13px; color: #555; }
   #pages { padding: 8px; display: grid; gap: 10px; justify-content: center; }
   .page { position: relative; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
   .page canvas { display: block; }
@@ -49,6 +50,7 @@
   <label>PDF を選ぶ<input id="file" type="file" accept="application/pdf" hidden></label>
 </header>
 <p id="hint"></p>
+<p id="text-info" role="status"></p>
 <main id="pages"></main>
 <section id="list"><strong>付けた文（ここに出る文字を、あとで「手本の文」に並べられる）</strong><ol id="items"></ol></section>
 <script type="module">
@@ -56,7 +58,7 @@ const pdfjs = await import('../vendor/pdfjs/pdf.min.mjs');
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
 const $ = id => document.getElementById(id);
 const pagesEl = $('pages');
-let mode = 'select', color = '#ffe14d', pages = [];
+let mode = 'select', color = '#ffe14d', pages = [], openId = 0;
 const marks = []; // { page, color, rects: [[x,y,w,h] PDF の単位], text }
 
 const hints = {
@@ -79,11 +81,15 @@ for (const b of document.querySelectorAll('.colors button')) b.onclick = () => {
 };
 
 async function open(data) {
+  const id = ++openId; // 前の PDF の描画が途中でも、新しい PDF のページと混ざらないようにする
   pagesEl.replaceChildren(); pages = []; marks.length = 0; renderList();
+  $('text-info').textContent = '';
+  let chars = 0;
   const doc = await pdfjs.getDocument({ data, cMapUrl: '../vendor/pdfjs/cmaps/', cMapPacked: true, standardFontDataUrl: '../vendor/pdfjs/standard_fonts/' }).promise;
   const width = Math.min(pagesEl.clientWidth - 16, 900);
   for (let n = 1; n <= Math.min(doc.numPages, 6); n++) {
     const page = await doc.getPage(n);
+    if (id !== openId) return;
     const base = page.getViewport({ scale: 1 });
     const scale = width / base.width;
     const viewport = page.getViewport({ scale });
@@ -102,7 +108,13 @@ async function open(data) {
     pagesEl.append(box);
     await page.render({ canvasContext: canvas.getContext('2d'), viewport, transform: ratio === 1 ? null : [ratio, 0, 0, ratio, 0, 0] }).promise;
     const content = await page.getTextContent();
+    if (id !== openId) return;
     await new pdfjs.TextLayer({ textContentSource: content, container: text, viewport }).render();
+    if (id !== openId) return;
+    chars += content.items.reduce((sum, it) => sum + (it.str ? it.str.trim().length : 0), 0);
+    $('text-info').textContent = chars
+      ? `文字の層: ${n} ページで ${chars} 字（A の文字を選ぶ付け方が使える）`
+      : `文字の層: ${n} ページで 0 字（画像の PDF。A は使えず、B でも文字は拾えない）`;
     const info = { n, box, layer, text, scale, viewport, content };
     pages.push(info);
     attachDraw(info);
