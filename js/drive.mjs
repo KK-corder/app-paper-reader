@@ -2,10 +2,10 @@ import { COMMENT_LIMIT, commentLength } from './comments.mjs';
 import { validatePdf, validFeedEvent } from './feed.mjs';
 
 // Apps Script（gas/Code.gs）が返す失敗の種類を、今までの HTTP の状態に近い数に置きかえる。
-// 401 = 合言葉がない・違う（リンクを開き直す）、404 = 見つからない、403 = 範囲の外、413 = 大きすぎる。
+// 401 = 合言葉がない・違う（設定で入れ直す）、404 = 見つからない、403 = 範囲の外、413 = 大きすぎる。
 const STATUS = { 'no-key': 401, 'bad-key': 401, 'not-found': 404, 'no-reader': 404, 'not-allowed': 403, 'too-large': 413 };
 export const PDF_LIMIT = 30 * 1024 * 1024;
-export const KEY_MESSAGE = '合言葉つきのリンクを開き直してください';
+export const KEY_MESSAGE = '設定で合言葉を入れ直してください';
 const MESSAGES = {
   'no-key': KEY_MESSAGE, 'bad-key': KEY_MESSAGE,
   'not-configured': '設定の途中です（Apps Script の設定が済んでいません）。',

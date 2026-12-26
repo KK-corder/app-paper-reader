@@ -17,7 +17,7 @@
 <body>
   <div id="app">
     <div id="notice" role="status" hidden></div>
-    <div id="key-banner" hidden><span>合言葉つきのリンクを開き直してください</span></div>
+    <button id="key-banner" type="button" hidden>合言葉を入れてください（設定）</button>
     <section id="start-view" class="view" hidden aria-labelledby="start-title">
       <header class="toolbar"><h1 id="start-title">論文リーダー</h1><button class="open-settings">設定</button></header>
       <main class="welcome">
@@ -57,7 +57,13 @@
     <section id="settings-view" class="view" hidden aria-labelledby="settings-title">
       <header class="toolbar"><button id="settings-back">‹ 戻る</button><h1 id="settings-title">設定</h1></header>
       <main class="settings-content">
-        <section><h2>つなぎ先</h2><p id="connection-state"></p></section>
+        <section><h2>つなぎ先</h2><p id="connection-state"></p>
+          <div id="key-controls" hidden>
+            <label for="key-input">合言葉</label>
+            <input id="key-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+            <button id="key-save" type="button">保存</button>
+          </div>
+        </section>
         <section><h2>読了・フィード・コメントの記録</h2><p id="reading-pending" role="status"></p><p id="reading-error" role="status"></p></section>
         <section><h2>端末に覚えたもの</h2><button id="clear-reading">読んだページ・パネル幅を消す</button><p class="muted">合言葉と、前回の内容の控えは残ります。</p></section>
         <p id="settings-message" role="status"></p>

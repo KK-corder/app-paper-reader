@@ -47,7 +47,7 @@ export function createReading(store, drive, { demo = false, onChange = () => {},
         }
         onChange();
       } catch (error) {
-        onError(error.status === 401 ? '読了の記録は端末に残っています。合言葉つきのリンクを開き直してください。' : error.message || '読了の記録を送信できません。通信が戻ったときに再試行します。', error);
+        onError(error.status === 401 ? '読了の記録は端末に残っています。設定で合言葉を入れ直してください。' : error.message || '読了の記録を送信できません。通信が戻ったときに再試行します。', error);
         break;
       }
     }

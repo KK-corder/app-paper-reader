@@ -84,7 +84,7 @@ export function canvasScale(width, height, deviceRatio) {
 }
 
 export function errorMessage(error) {
-  if (error?.status === 401) return '合言葉つきのリンクを開き直してください';
+  if (error?.status === 401) return '設定で合言葉を入れ直してください';
   if (error?.status === 404) return '見つかりません。ファイル名を確認してください。';
   if (error?.status === 403) return 'survey フォルダの外のファイルは読めません。';
   if (error?.name === 'InvalidPDFException' || error?.name === 'PasswordException') return '読めない PDF です（破損またはパスワード保護）。';

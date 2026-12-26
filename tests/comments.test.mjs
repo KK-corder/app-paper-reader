@@ -65,7 +65,7 @@ test('failed comment sends survive restart; a wrong key asks to reopen the link,
     comments.record(source, '保存した文');
     await comments.flush();
     assert.equal(comments.pendingCount(), 1);
-    if (failure === 'bad-key') assert.match(errors.at(-1), /端末に残っています.*合言葉つきのリンクを開き直して/);
+    if (failure === 'bad-key') assert.match(errors.at(-1), /端末に残っています.*設定で合言葉を入れ直して/);
     const store = createStore(storage);
     const resumed = createComments(store, new Drive(store, { url: SCRIPT_URL, fetcher: server.fetcher }));
     assert.equal(resumed.paper(source, '').comment, '保存した文');

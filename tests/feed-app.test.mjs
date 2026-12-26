@@ -217,7 +217,7 @@ test('bad signature and network failure send no PDF or log, recover by reselecti
   assert.deepEqual(dom.server.pdfNames(), []);
   dom.server.uploadFailure = 'bad-key';
   await choose(card(dom));
-  assert.match(dom.$('notice').textContent, /アップロードできませんでした。合言葉つきのリンクを開き直してください/);
+  assert.match(dom.$('notice').textContent, /アップロードできませんでした。設定で合言葉を入れ直してください/);
   assert.equal(dom.$('key-banner').hidden, false);
 });
 

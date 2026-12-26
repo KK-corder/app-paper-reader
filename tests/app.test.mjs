@@ -113,7 +113,7 @@ test('without the Apps Script URL or the key, the start screen says what to do a
   const nokey = makeDOM('');
   app = await startApp({ ...nokey, Viewer, scriptUrl: SCRIPT_URL, fetcher: () => { throw new Error('unexpected network'); } });
   assert.equal(nokey.$('start-view').hidden, false);
-  assert.equal(nokey.$('start-message').textContent, '合言葉つきのリンクを開き直してください');
+  assert.equal(nokey.$('start-message').textContent, '設定で合言葉を入れ直してください');
   assert.equal(nokey.document.head.children.length, 0, 'no Google sign-in script');
   app.dispose();
 });
@@ -208,7 +208,7 @@ test('the last contents show before the network answers; new contents replace th
   assert.equal(third.$('list-view').hidden, false);
   assert.match(third.$('paper-list').textContent, /新しい和題/);
   assert.equal(third.$('key-banner').hidden, false);
-  assert.equal(third.$('list-message').textContent, '合言葉つきのリンクを開き直してください');
+  assert.equal(third.$('list-message').textContent, '設定で合言葉を入れ直してください');
   assert.equal(app.store.state.snapshot.library.papers[0].title_jp, '新しい和題');
   app.dispose();
 });
@@ -288,7 +288,7 @@ test('a wrong key keeps the read change on the device, shows the banner and pend
   await dom.$('read-toggle').emit('click');
   assert.equal(detailStatus(dom), '読了');
   assert.equal(dom.$('key-banner').hidden, false);
-  assert.match(dom.$('notice').textContent, /読了の記録は端末に残っています。合言葉つきのリンクを開き直してください/);
+  assert.match(dom.$('notice').textContent, /読了の記録は端末に残っています。設定で合言葉を入れ直してください/);
   assert.equal(dom.$('reader-view').hidden, false, 'the open paper stays');
   await dom.settings[0].emit('click');
   assert.equal(dom.$('reading-pending').textContent, '未送信の記録: 1 件');
@@ -565,7 +565,7 @@ test('comment with a wrong key shows the banner and pending count, online retrie
   await $('comment-editor').emit('input');
   await $('comment-save').emit('click');
   assert.match($('paper-list').textContent, /新しいメモ/);
-  assert.match($('notice').textContent, /コメントの記録は端末に残っています。合言葉つきのリンクを開き直して/);
+  assert.match($('notice').textContent, /コメントの記録は端末に残っています。設定で合言葉を入れ直して/);
   assert.equal($('key-banner').hidden, false);
   assert.equal($('reading-pending').textContent, '未送信の記録: 1 件');
   app.dispose();
@@ -593,4 +593,113 @@ test('comment with a wrong key shows the banner and pending count, online retrie
   await $('reload').emit('click');
   assert.deepEqual(app.store.state.comments.overrides, {});
   assert.match($('paper-list').textContent, /次のメモ/);
+});
+
+test('key banner opens settings and focuses a masked field; saving trims, persists and reloads without exposing the key', async t => {
+  const dom = makeDOM('');
+  const server = appsScript({ library: realLibrary() });
+  const logs = [];
+  for (const method of ['log', 'info', 'warn', 'error', 'debug']) t.mock.method(console, method, (...args) => logs.push(args));
+  const urls = [];
+  const history = [];
+  dom.window.history.replaceState = (...args) => history.push(args);
+  const app = await startApp({ ...dom, Viewer, scriptUrl: SCRIPT_URL, fetcher: (url, options) => {
+    urls.push(String(url));
+    return (0, server.fetcher)(url, options);
+  } });
+  t.after(() => app.dispose());
+  assert.equal(dom.$('key-banner').hidden, false);
+  assert.equal(server.requests.length, 0);
+  await dom.$('key-banner').click();
+  assert.equal(dom.$('settings-view').hidden, false);
+  assert.equal(dom.document.activeElement, dom.$('key-input'));
+  assert.equal(dom.$('key-controls').hidden, false);
+  // Pressing the banner again must not make the settings back button loop.
+  await dom.$('key-banner').click();
+  await dom.$('settings-back').click();
+  assert.equal(dom.$('start-view').hidden, false);
+  await dom.$('key-banner').click();
+  dom.$('key-input').value = `  ${TEST_KEY}\n`;
+  const saving = dom.$('key-save').click();
+  assert.equal(dom.$('key-input').value, '', 'cleared before waiting for the network');
+  assert.equal(JSON.parse(dom.storage.get('paper-reader-v1')).key, TEST_KEY);
+  assert.match(dom.$('connection-state').textContent, /合言葉は保存済み/);
+  assert.equal(dom.$('settings-message').textContent, '合言葉を保存しました');
+  assert.equal(dom.$('notice').textContent, '合言葉を保存しました');
+  await saving;
+  assert.ok(server.requests.some(r => r.op === 'library'));
+  assert.equal(dom.$('paper-list').children.length, 1);
+  assert.equal(dom.$('key-banner').hidden, true);
+  await dom.settings[0].click();
+  assert.equal(dom.$('key-controls').hidden, false, 'replacement remains available');
+  assert.equal(dom.$('key-input').value, '');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const input = html.match(/<input\b[^>]*id="key-input"[^>]*>/)[0];
+  for (const attribute of ['type="password"', 'autocomplete="off"', 'autocapitalize="off"', 'spellcheck="false"']) assert.ok(input.includes(attribute));
+  assert.match(html, /<button id="key-banner"[^>]*>合言葉を入れてください（設定）<\/button>/);
+  const text = [...html.matchAll(/\bid="([^"]+)"/g)].map(m => dom.$(m[1]).textContent).join('\n');
+  assert.ok(!text.includes(TEST_KEY));
+  assert.ok(!JSON.stringify([urls, history, dom.window.location, logs]).includes(TEST_KEY));
+  assert.deepEqual([...dom.storage.keys()], ['paper-reader-v1']);
+});
+
+test('blank key input does not overwrite a stored key or trigger loading', async t => {
+  for (const saved of [false, true]) {
+    const dom = makeDOM('', saved ? new Map([['paper-reader-v1', JSON.stringify(savedSession())]]) : new Map());
+    const server = appsScript({ library: realLibrary() });
+    const app = await startApp({ ...dom, Viewer, scriptUrl: SCRIPT_URL, fetcher: server.fetcher });
+    t.after(() => app.dispose());
+    await dom.settings[0].click();
+    const before = dom.storage.get('paper-reader-v1');
+    const requests = server.requests.length;
+    for (const value of ['', ' \n\t ']) {
+      dom.$('key-input').value = value;
+      await dom.$('key-save').click();
+      assert.equal(dom.$('settings-message').textContent, '合言葉を貼ってください');
+      assert.equal(dom.storage.get('paper-reader-v1'), before);
+      assert.equal(server.requests.length, requests);
+    }
+  }
+});
+
+test('a rejected key can be replaced in settings and the library recovers', async t => {
+  const dom = makeDOM('');
+  const server = appsScript({ library: realLibrary() });
+  const app = await startApp({ ...dom, Viewer, scriptUrl: SCRIPT_URL, fetcher: server.fetcher });
+  t.after(() => app.dispose());
+  await dom.$('key-banner').click();
+  dom.$('key-input').value = 'fictional-wrong-value';
+  await dom.$('key-save').click();
+  assert.equal(dom.$('key-banner').hidden, false);
+  assert.equal(dom.$('list-message').textContent, '設定で合言葉を入れ直してください');
+  await dom.$('key-banner').click();
+  assert.equal(dom.document.activeElement, dom.$('key-input'));
+  dom.$('key-input').value = TEST_KEY;
+  await dom.$('key-save').click();
+  assert.equal(dom.$('key-banner').hidden, true);
+  assert.equal(dom.$('paper-list').children.length, 1);
+});
+
+test('demo hides key controls and ignores attempts to save a key', async t => {
+  const dom = makeDOM();
+  const app = await startApp({ ...dom, Viewer, fetcher: fakeFetch });
+  t.after(() => app.dispose());
+  await dom.settings[0].click();
+  assert.equal(dom.$('key-controls').hidden, true);
+  assert.equal(dom.$('key-banner').hidden, true);
+  dom.$('key-input').value = TEST_KEY;
+  await dom.$('key-save').click();
+  assert.equal(app.store.state.key, '');
+});
+
+test('failed local persistence does not report a successful key save or start loading', async t => {
+  const dom = makeDOM('');
+  dom.window.localStorage.setItem = () => { throw new Error('storage unavailable'); };
+  const app = await startApp({ ...dom, Viewer, scriptUrl: SCRIPT_URL, fetcher: () => assert.fail('unexpected network') });
+  t.after(() => app.dispose());
+  await dom.$('key-banner').click();
+  dom.$('key-input').value = TEST_KEY;
+  await dom.$('key-save').click();
+  assert.match(dom.$('notice').textContent, /端末に保存できません/);
+  assert.equal(dom.$('settings-message').textContent, '');
 });

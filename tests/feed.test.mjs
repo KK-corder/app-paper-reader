@@ -204,3 +204,12 @@ test('optional feeds normalize safely, relative demo dates start today in Japan,
   assert.equal(acquisitionURL({ oa_pdf: 'javascript:alert(1)' }), '');
   assert.equal(acquisitionURL({}), '');
 });
+
+test('feed record 401 directs the user to settings and retains the pending record', async () => {
+  const { feed, server, errors } = setup();
+  server.failure = 'bad-key';
+  feed.record(item.key, 'skip');
+  await feed.flush();
+  assert.equal(errors.at(-1), 'フィードの記録は端末に残っています。設定で合言葉を入れ直してください。');
+  assert.equal(feed.pendingCount(), 1);
+});

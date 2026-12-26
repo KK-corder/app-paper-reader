@@ -41,7 +41,7 @@ test('HTTP errors, a wrong key, network errors and a missing key retain queued r
     reading.record('paper', '読了');
     await reading.flush();
     assert.equal(reading.pendingCount(), 1);
-    if (failure === 'bad-key') assert.equal(errors.at(-1), '読了の記録は端末に残っています。合言葉つきのリンクを開き直してください。');
+    if (failure === 'bad-key') assert.equal(errors.at(-1), '読了の記録は端末に残っています。設定で合言葉を入れ直してください。');
     const reloaded = createStore(storage);
     assert.equal(reloaded.state.reading.pending.length, 1);
     server.failure = null;

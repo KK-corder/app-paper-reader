@@ -373,7 +373,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     listingController = new AbortController();
     const { signal } = listingController;
     if (!demo && !drive.configured()) { startUI('設定の途中です'); show('start'); return; }
-    if (!demo && !store.state.key) { startUI(KEY_MESSAGE); show('start'); return; }
+    if (!demo && !store.state.key) { keyProblem(); startUI(KEY_MESSAGE); show('start'); return; }
     show('list');
     $('reload').disabled = true;
     // 前回の中身の控えを、通信の前に出す
@@ -549,6 +549,31 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
       : !store.state.key ? `合言葉がまだありません。${KEY_MESSAGE}` : 'Google ドライブの survey につながる設定です（合言葉は保存済み）';
   }
 
+  function openSettings() {
+    if (view !== 'settings') previousView = view;
+    settingsUI();
+    $('settings-message').textContent = '';
+    show('settings');
+  }
+
+  $('key-banner').addEventListener('click', () => {
+    openSettings();
+    $('key-input').focus();
+  });
+  $('key-save').addEventListener('click', async () => {
+    if (demo) return;
+    const key = $('key-input').value.trim();
+    if (!key) { $('settings-message').textContent = '合言葉を貼ってください'; return; }
+    store.state.key = key;
+    if (!store.save()) return;
+    $('key-input').value = '';
+    $('settings-message').textContent = '合言葉を保存しました';
+    notify('合言葉を保存しました');
+    settingsUI();
+    await loadList();
+    await flushRecords();
+  });
+
   $('filter').addEventListener('input', drawList);
   $('sort').addEventListener('change', () => {
     store.state.sort = normalizeSort($('sort').value);
@@ -577,7 +602,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     if (reading.record(paper.id, paper.read_status === '読了' ? '未読' : '読了')) return reading.flush();
   });
   $('reload').addEventListener('click', loadList);
-  for (const button of document.querySelectorAll('.open-settings')) button.addEventListener('click', () => { previousView = view; settingsUI(); $('settings-message').textContent = ''; show('settings'); });
+  for (const button of document.querySelectorAll('.open-settings')) button.addEventListener('click', openSettings);
   $('settings-back').addEventListener('click', () => { show(previousView); if (previousView === 'list') loadList(); });
   $('back-list').addEventListener('click', () => {
     epoch++;
@@ -629,6 +654,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
   const online = () => flushRecords();
   window.addEventListener('online', online);
   takeKey(window.location, window.history, store);
+  $('key-controls').hidden = demo;
   $('demo-badge').hidden = !demo;
   await loadList();
   await flushRecords();
