@@ -2,7 +2,7 @@
 
 > 種別: 機能追加。Claude が作成し Codex に渡す実装仕様。
 
-- **状態**: **下書き（2026-12-26 夜中 Claude）。Codex の事前点検の指摘 7 件を反映済み（記録 `~/Dev/_system/agent-runs/PaperReader/20261226-001329-critique/last.md`）。まだ Codex に渡さない。** 12/26 の本人の答え（要件の下書き §5）を待つ。下の「仮置き」の 3 つが本人の答えと違えば、そこを直してから渡す
+- **状態**: **渡せる（2026-12-26 17:00 本人「段階 1 をコーデックスに移すのはやっていい」）。** Codex の事前点検の指摘 7 件は反映済み（記録 `~/Dev/_system/agent-runs/PaperReader/20261226-001329-critique/last.md`）。本人の答え（要件の下書き §5）: 使うのは iPhone と PC のブラウザ。訳を Readable で作るか、Claude・ChatGPT で原文の形に重ねて作るかは未定だが、どちらでも `X.ja.pdf` の PDF になるので、この指示書は変わらない。PC で並べて読むのは、下の仮置き 3 のとおり別の指示書にする
 - **プロジェクト**: `/Users/kakeru/Dev/4_アプリ/PaperReader`
 - **出典**: `~/Dev/_system/inbox/2026-12-22_WorkSpaceからの依頼_論文リーダーを本文を読み込めるアプリに整える.md`・要件の下書き `docs/20261223-論文リーダー-本文を読み込む要件の下書き.md` §3 段階 1
 - **委任設定**: effort=`medium` / model=既定
