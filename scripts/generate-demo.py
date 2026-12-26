@@ -7,27 +7,36 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def make_pdf():
+def make_pdf(count=12, translated=False):
     objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"", b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    if translated:
+        objects.extend([
+            b"<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiKakuGo-W5 /Encoding /UniJIS-UTF16-H /DescendantFonts [5 0 R] >>",
+            b"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HeiseiKakuGo-W5 /FontDescriptor 6 0 R /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 6 >> >>",
+            b"<< /Type /FontDescriptor /FontName /HeiseiKakuGo-W5 /Flags 4 /FontBBox [-92 -250 1010 922] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 737 /StemV 80 >>",
+        ])
     pages = []
-    for number in range(1, 13):
+    for number in range(1, count + 1):
         page_id = len(objects) + 1
         stream_id = page_id + 1
         pages.append(f"{page_id} 0 R")
-        objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {stream_id} 0 R >>".encode())
+        objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R{' /F2 4 0 R' if translated else ''} >> >> /Contents {stream_id} 0 R >>".encode())
         commands = [
             "0.086 0.306 0.322 rg 0 690 612 102 re f",
             "1 1 1 rg BT /F1 24 Tf 40 742 Td (PAPER READER - FICTIONAL DEMO) Tj ET",
             f"0.086 0.306 0.322 rg BT /F1 100 Tf 220 525 Td ({number:02}) Tj ET",
-            f"BT /F1 20 Tf 234 480 Td (Page {number} / 12) Tj ET",
+            f"BT /F1 20 Tf 234 480 Td (Page {number} / {count}) Tj ET",
             "BT /F1 14 Tf 40 420 Td (This is synthetic material for testing the reader.) Tj ET",
         ]
+        if translated:
+            label = '訳のデモ：これは画面確認用の架空の文章です。'.encode('utf-16-be').hex()
+            commands.append(f"BT /F2 18 Tf 40 450 Td <{label}> Tj ET")
         for row in range(16):
             commands.append(f"BT /F1 12 Tf 40 {380 - row * 18} Td (Sample line {row + 1:02}: Scroll, pinch, and restore this page.) Tj ET")
         commands.append(f"BT /F1 10 Tf 40 35 Td (Fictional demo only - page {number}) Tj ET")
         stream = "\n".join(commands).encode()
         objects.append(f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream")
-    objects[1] = f"<< /Type /Pages /Count 12 /Kids [{' '.join(pages)}] >>".encode()
+    objects[1] = f"<< /Type /Pages /Count {count} /Kids [{' '.join(pages)}] >>".encode()
     output = bytearray(b"%PDF-1.4\n")
     offsets = [0]
     for index, obj in enumerate(objects, 1):
@@ -109,6 +118,15 @@ def main():
     for index, paper in enumerate(papers):
         paper['added'] = f'2026-10-{added_days[index]:02}T12:00:00+09:00'
         paper['comment'] = comments.get(index, '')
+    for suffix, count in [('long', 4), ('short', 2)]:
+        name = f'translation-{suffix}'
+        (demo / f'{name}.pdf').write_bytes(make_pdf(3))
+        (demo / f'{name}.ja.pdf').write_bytes(make_pdf(count, translated=True))
+        papers.append(dict(base, id=f'demo-translation-{suffix}',
+                           title=f'Fictional Translation Demo ({suffix})',
+                           title_jp=f'訳の切り替え（原文3ページ・訳{count}ページ）',
+                           pdf={'name': f'{name}.pdf', 'drive_id': None}, summary=[],
+                           added='2026-10-17T12:00:00+09:00', comment='', importance='★', tags=['訳のデモ']))
     figures = demo / 'figures'
     figures.mkdir(exist_ok=True)
     for index, (width, height) in enumerate([(240, 180), (120, 240), (320, 100), (240, 180)]):

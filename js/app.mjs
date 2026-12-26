@@ -16,7 +16,7 @@ export function element(document, tag, text, className) {
   return node;
 }
 
-export function renderPaperRow(document, paper, noPdf) {
+export function renderPaperRow(document, paper, noPdf, hasTranslation = false) {
   const el = (tag, text, cls) => element(document, tag, text, cls);
   const row = el('button', undefined, 'paper-row');
   row.setAttribute('data-paper-id', paper.id);
@@ -29,6 +29,7 @@ export function renderPaperRow(document, paper, noPdf) {
   const status = el('span', undefined, 'paper-status');
   status.append(el('span', paper.importance || '—', 'stars'), el('span', paper.read_status || '—'));
   if (noPdf) status.append(el('span', 'PDF なし', 'no-pdf'));
+  if (hasTranslation) status.append(el('span', '訳あり'));
   heading.append(status);
   text.append(heading);
   if (paper.title_jp && paper.title) text.append(el('span', paper.title, 'muted paper-title-en'));
@@ -119,6 +120,9 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
   let epoch = 0;
   let listingController;
   let pdfController;
+  let translationController;
+  let activeSide = 'original';
+  let translationSource = null;
   let readingError = '';
   let commentError = '';
   let feedError = '';
@@ -128,6 +132,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
   const feedMessages = new Map();
   const demoPdfs = new Map();
   const pdfAvailability = new Map();
+  const translationAvailability = new Map();
   const pageKey = id => `${demo ? 'demo:' : ''}${id}`;
 
   function show(name) {
@@ -146,6 +151,8 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     if (view === 'settings') settingsUI();
   }
   const drive = new Drive(store, { url: scriptUrl, onBadKey: keyProblem, fetcher });
+  // 訳の失敗は、原文の接続表示や PDF の有無に波及させない。
+  const translationDrive = new Drive(store, { url: scriptUrl, fetcher });
   const figureLoader = createFigureLoader(async (figure, signal) => {
     if (!demo) return drive.figureBlob(figure, signal);
     const response = await fetcher(new URL(`../demo/figures/${encodeURIComponent(figure.name)}`, import.meta.url), { cache: 'no-store', signal });
@@ -256,7 +263,11 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     onPage: (page, total) => {
       $('page-counter').textContent = `${page} / ${total}`;
       $('zoom-label').textContent = `${Math.round(viewer.zoom * 100)}%`;
-      if (activePaper) store.setPage(pageKey(activePaper.id), page);
+      if (activePaper) {
+        const key = pageKey(activePaper.id);
+        if (activeSide === 'original') store.setPage(key, page);
+        store.setSide(key, activeSide, page);
+      }
     },
     onProgress: progress => {
       $('pdf-status').hidden = false;
@@ -264,6 +275,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     },
     onReady: () => { $('pdf-status').hidden = true; },
     onError: error => {
+      if (activeSide === 'translation') return translationFailed();
       if (error.status === 401) keyProblem();
       if (error.status === 404 && activePaper) { pdfAvailability.set(activePaper.id, null); drawList(); }
       $('pdf-status').textContent = error.status === 404 ? 'PDF なし（見つかりません）' : errorMessage(error);
@@ -321,7 +333,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     $('generated').textContent = library.generated ? `書き出し: ${library.generated}` : '書き出し日時: —';
     if (!papers.length) $('paper-list').append(el('p', '該当する論文はありません。', 'muted'));
     for (const paper of papers) {
-      const { row, frame } = renderPaperRow(document, paper, !paper.pdf || pdfAvailability.get(paper.id) === null);
+      const { row, frame } = renderPaperRow(document, paper, !paper.pdf || pdfAvailability.get(paper.id) === null, translationAvailability.get(paper.id));
       row.addEventListener('click', () => openPaper(library.papers.find(item => item.id === paper.id)));
       $('paper-list').append(row);
       if (view === 'list') figures.observe(row, frame, paper.figure);
@@ -442,9 +454,15 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
   async function openPaper(paper) {
     const request = ++epoch;
     pdfController?.abort();
-    pdfController = new AbortController();
-    const { signal } = pdfController;
+    translationController?.abort();
+    translationController = new AbortController();
+    const { signal } = translationController;
     activePaper = paper;
+    activeSide = 'original';
+    translationSource = null;
+    $('pdf-language').hidden = true;
+    $('translation-message').hidden = true;
+    const preferredSide = store.side(pageKey(paper.id));
     $('comment-tab').hidden = !!paper.feedKey;
     $('comment-editor').value = paper.feedKey ? '' : comments.paper(paper, library.generated).comment || '';
     $('comment-message').textContent = '';
@@ -465,16 +483,63 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     if (demo && paper.feedKey && paper.pdf?.drive_id?.startsWith('demo:') && !demoPdfs.has(paper.feedKey)) {
       notify('デモでは選んだ PDF 本体は保存しません。再読み込み後は同梱の架空 PDF を表示します。');
     }
+    // 原文の表示を待たせず、訳は論文を開くたびに名前で探し直す。
+    await Promise.all([openSide('original'), (async () => {
+      let source = null;
+      try {
+        const name = paper.pdf?.name?.replace(/\.pdf$/i, '.ja.pdf');
+        if (name && /\.pdf$/i.test(paper.pdf.name)) {
+          if (demo) {
+            const url = new URL(`../demo/${encodeURIComponent(name)}`, import.meta.url).href;
+            const response = await fetcher(url, { method: 'HEAD', cache: 'no-store', signal });
+            source = response.ok ? url : null;
+          } else source = await translationDrive.pdfId({ pdf: { name } }, signal);
+        }
+      } catch { /* 訳を探せなくても原文はそのまま読める。 */ }
+      if (request !== epoch || signal.aborted) return;
+      translationSource = source;
+      translationAvailability.set(paper.id, Boolean(source));
+      $('pdf-language').hidden = !source;
+      drawList();
+      if (source && preferredSide === 'translation') await openSide('translation');
+    })()]);
+  }
+
+  function translationFailed() {
+    $('translation-message').textContent = '訳を開けませんでした';
+    $('translation-message').hidden = false;
+    return openSide('original', true);
+  }
+
+  async function openSide(side, keepMessage = false) {
+    if (!activePaper || (side === 'translation' && !translationSource)) return;
+    pdfController?.abort();
+    pdfController = new AbortController();
+    const { signal } = pdfController;
+    const paper = activePaper;
+    const request = epoch;
+    const key = pageKey(paper.id);
+    const page = side === 'translation' ? store.translationPage(key) ?? store.page(key) : store.page(key);
+    viewer.close();
+    activeSide = side;
+    $('pdf-original').setAttribute('aria-pressed', String(side === 'original'));
+    $('pdf-translation').setAttribute('aria-pressed', String(side === 'translation'));
+    if (!keepMessage) $('translation-message').hidden = true;
+    $('page-counter').textContent = '— / —';
+    $('zoom-label').textContent = '100%';
     $('pdf-status').textContent = 'PDF を読み込み中…';
     $('pdf-status').hidden = false;
     try {
-      const id = await resolvePdf(paper, signal);
-      if (request !== epoch) return;
+      const id = side === 'translation' ? translationSource : await resolvePdf(paper, signal);
+      if (request !== epoch || signal.aborted) return;
       if (!id) { $('pdf-status').textContent = 'PDF なし'; return; }
-      const source = demo ? { url: id } : drive.pdfSource(id);
-      await viewer.open(source, store.page(pageKey(paper.id)));
+      const source = demo ? { url: id } : (side === 'translation' ? translationDrive : drive).pdfSource(id);
+      await viewer.open(source, page);
     } catch (error) {
-      if (request === epoch && !signal.aborted) { $('pdf-status').textContent = errorMessage(error); $('pdf-status').hidden = false; }
+      if (request === epoch && !signal.aborted) {
+        if (side === 'translation') return translationFailed();
+        $('pdf-status').textContent = errorMessage(error); $('pdf-status').hidden = false;
+      }
     }
   }
 
@@ -517,10 +582,13 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
   $('back-list').addEventListener('click', () => {
     epoch++;
     pdfController?.abort();
+    translationController?.abort();
     viewer.close();
     activePaper = null;
     show('list'); drawList();
   });
+  $('pdf-original').addEventListener('click', () => activeSide !== 'original' && openSide('original'));
+  $('pdf-translation').addEventListener('click', () => activeSide !== 'translation' && openSide('translation'));
   $('sheet-toggle').addEventListener('click', () => setSheet(!$('reader-layout').classList.contains('sheet-open')));
   $('sheet-close').addEventListener('click', () => { setSheet(false); $('sheet-toggle').focus(); });
   for (const tab of ['summary', 'details', 'comment']) {
@@ -552,6 +620,9 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
   });
   $('clear-reading').addEventListener('click', () => {
     listingController?.abort();
+    epoch++;
+    pdfController?.abort(); translationController?.abort(); viewer.close();
+    if (activePaper) { activePaper = null; previousView = 'list'; }
     store.clearReading(); pdfAvailability.clear(); setWidth(50); settingsUI();
     $('settings-message').textContent = '読んだページ・パネル幅を消しました。';
   });
@@ -562,7 +633,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
   await loadList();
   await flushRecords();
   if ('serviceWorker' in window.navigator) window.navigator.serviceWorker.register('./sw.js').catch(() => notify('アプリの殻を保存できませんでした。通信がある状態で利用してください。'));
-  return { store, viewer, openPaper, loadList, dispose() { figures.disconnect(); figureLoader.clear(); window.removeEventListener('online', online); for (const url of demoPdfs.values()) URL.revokeObjectURL(url); listingController?.abort(); pdfController?.abort(); viewer.close(); } };
+  return { store, viewer, openPaper, loadList, dispose() { epoch++; figures.disconnect(); figureLoader.clear(); window.removeEventListener('online', online); for (const url of demoPdfs.values()) URL.revokeObjectURL(url); listingController?.abort(); pdfController?.abort(); translationController?.abort(); viewer.close(); } };
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') startApp({ window, document }).catch(() => {

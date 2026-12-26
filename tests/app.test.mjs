@@ -34,7 +34,7 @@ test('demo flow: list, filters, open, tabs, DOI, copy, split limits, sheet, pers
   let app = await startApp({ ...dom, Viewer, fetcher: fakeFetch });
   const { $, settings, document, window } = dom;
   assert.equal($('list-view').hidden, false);
-  assert.equal($('paper-list').children.length, 6);
+  assert.equal($('paper-list').children.length, 8);
   assert.match($('paper-list').children[0].textContent, /Previously Read Paper/);
   assert.match($('paper-list').children[3].textContent, /PDF なし/);
   assert.match($('paper-list').children[5].textContent, /PDF なし/);
@@ -359,13 +359,13 @@ test('demo filters combine status, all selected tags and search; reset, persiste
   let $ = dom.$;
   const status = value => $('status-filters').children.find(button => button.textContent === value);
   const tag = value => $('tag-filters').children.find(button => button.textContent === value);
-  const count = value => assert.equal($('count').textContent, value + ' 本 / 6 本');
-  count(6);
+  const count = value => assert.equal($('count').textContent, value + ' 本 / 8 本');
+  count(8);
   assert.equal($('clear-filters').hidden, true);
   assert.equal($('tag-filters').children[0].textContent, '読書UI 3');
-  assert.deepEqual($('tag-filters').children.map(button => Number(button.textContent.split(' ').at(-1))), [3, 2, 2, 1, 1]);
+  assert.deepEqual($('tag-filters').children.map(button => Number(button.textContent.split(' ').at(-1))), [3, 2, 2, 2, 1, 1]);
   await status('未読').emit('click');
-  count(5);
+  count(7);
   assert.equal(status('未読').getAttribute('aria-pressed'), 'true');
   await status('読了').emit('click');
   count(1);
@@ -399,18 +399,18 @@ test('demo filters combine status, all selected tags and search; reset, persiste
   await $('back-list').emit('click');
   count(0);
   await $('clear-filters').emit('click');
-  count(6);
+  count(8);
   assert.equal($('clear-filters').hidden, true);
   assert.deepEqual(app.store.state.filters, { status: 'all', tags: [] });
   await tag('読書UI 3').emit('click');
   await tag('読書UI 3').emit('click');
-  count(6);
+  count(8);
   $('filter').value = 'missing';
   await $('filter').emit('input');
   assert.equal($('clear-filters').hidden, false);
   await $('clear-filters').emit('click');
   assert.equal($('filter').value, '');
-  count(6);
+  count(8);
   assert.equal($('clear-filters').hidden, true);
   assert.deepEqual([...dom.storage.keys()], ['paper-reader-v1']);
   app.dispose();
@@ -424,8 +424,8 @@ test('library refresh rebuilds tag counts, prunes vanished selections and treats
   const app = await startApp({ ...dom, Viewer, fetcher: async () => ({ ok: true, json: async () => library }) });
   const { $ } = dom;
   assert.deepEqual(app.store.state.filters.tags, [special]);
-  assert.equal($('count').textContent, '5 本 / 6 本');
-  const chip = $('tag-filters').children.find(button => button.textContent === special + ' 6');
+  assert.equal($('count').textContent, '7 本 / 8 本');
+  const chip = $('tag-filters').children.find(button => button.textContent === special + ' 8');
   assert.ok(chip);
   assert.equal(chip.children.length, 0);
   await chip.emit('click');
@@ -450,10 +450,10 @@ test('demo four sorts persist across reload, filters/search/reset preserve sort 
   const titles = () => $('paper-list').children.map(card => rowTitle(card));
   const title = id => fixture.papers.find(p => p.id === id).title;
   const orders = {
-    'stars-desc': ['demo-read', 'demo-first', 'demo-long', 'demo-no-pdf', 'demo-empty', 'demo-missing'],
-    'stars-asc': ['demo-empty', 'demo-missing', 'demo-no-pdf', 'demo-first', 'demo-long', 'demo-read'],
-    'added-desc': ['demo-first', 'demo-empty', 'demo-long', 'demo-no-pdf', 'demo-read', 'demo-missing'],
-    'added-asc': ['demo-missing', 'demo-read', 'demo-no-pdf', 'demo-long', 'demo-empty', 'demo-first'],
+    'stars-desc': ['demo-read', 'demo-first', 'demo-long', 'demo-no-pdf', 'demo-empty', 'demo-missing', 'demo-translation-long', 'demo-translation-short'],
+    'stars-asc': ['demo-empty', 'demo-missing', 'demo-translation-long', 'demo-translation-short', 'demo-no-pdf', 'demo-first', 'demo-long', 'demo-read'],
+    'added-desc': ['demo-first', 'demo-empty', 'demo-long', 'demo-no-pdf', 'demo-read', 'demo-missing', 'demo-translation-long', 'demo-translation-short'],
+    'added-asc': ['demo-translation-long', 'demo-translation-short', 'demo-missing', 'demo-read', 'demo-no-pdf', 'demo-long', 'demo-empty', 'demo-first'],
   };
   for (const [sort, ids] of Object.entries(orders)) {
     $('sort').value = sort;

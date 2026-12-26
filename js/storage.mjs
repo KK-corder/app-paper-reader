@@ -14,6 +14,7 @@ export function createStore(storage, onError = () => {}) {
     // 最後に読めた papers.json と feed_log.json の控え（開いた瞬間に出す）
     snapshot: validSnapshot(saved.snapshot) ? saved.snapshot : null,
     pages: saved.pages && typeof saved.pages === 'object' ? saved.pages : {},
+    translations: saved.translations && typeof saved.translations === 'object' ? saved.translations : {},
     panelWidth: clamp(Number(saved.panelWidth) || 50, 25, 75),
     filters: normalizeFilters(saved.filters),
     sort: normalizeSort(saved.sort),
@@ -52,8 +53,18 @@ export function createStore(storage, onError = () => {}) {
       if (!write()) { state.snapshot = previous; return false; }
       return false;
     },
-    clearReading() { state.pages = {}; state.panelWidth = 50; this.save(); },
+    clearReading() { state.pages = {}; state.translations = {}; state.panelWidth = 50; this.save(); },
     page(id) { return Math.max(1, Math.floor(Number(state.pages[id]) || 1)); },
     setPage(id, page) { if (state.pages[id] !== page) { state.pages[id] = page; this.save(); } },
+    translationPage(id) {
+      const page = Number(state.translations[id]?.page);
+      return Number.isFinite(page) && page >= 1 ? Math.floor(page) : null;
+    },
+    side(id) { return state.translations[id]?.side === 'translation' ? 'translation' : 'original'; },
+    setSide(id, side, page) {
+      const previous = state.translations[id];
+      const next = { page: side === 'translation' ? page ?? this.translationPage(id) : this.translationPage(id), side };
+      if (previous?.page !== next.page || previous?.side !== next.side) { state.translations[id] = next; this.save(); }
+    },
   };
 }

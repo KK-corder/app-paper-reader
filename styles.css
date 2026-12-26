@@ -66,6 +66,10 @@ input, select { width: 100%; padding: 10px; min-height: 44px; }
 .pdf-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 4px; background: #edf1f0; padding: 3px 8px; font-size: 13px; flex-shrink: 0; }
 .pdf-toolbar > div { display: flex; align-items: center; gap: 6px; }
 .pdf-toolbar button { padding: 2px 8px; min-height: 34px; }
+#pdf-language { display: flex; gap: 4px; padding: 3px 8px; background: #edf1f0; flex-shrink: 0; }
+#pdf-language button { min-height: 36px; padding: 3px 12px; font-size: 14px; }
+#pdf-language [aria-pressed="true"] { background: var(--accent); color: white; border-color: var(--accent); }
+#translation-message { margin: 0; padding: 6px 12px; font-size: 13px; background: #fff5d9; flex-shrink: 0; }
 #pdf-status { padding: 8px 12px; margin: 0; font-size: 13px; background: #fff5d9; max-height: 35%; overflow-y: auto; flex-shrink: 0; }
 .pdf-scroll { position: relative; overflow: auto; flex: 1; min-height: 0; overscroll-behavior: contain; touch-action: pan-x pan-y; -webkit-overflow-scrolling: touch; overflow-anchor: none; }
 .pdf-pages { position: relative; min-width: 100%; }

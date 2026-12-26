@@ -78,8 +78,9 @@ export class PdfViewer {
         isEvalSupported: false,
       };
       // source.load: Apps Script から丸ごと受け取る（範囲を区切った読み込みはしない）
-      if (source.load) options.data = await source.load(this.onProgress, controller.signal);
-      else if (full) options.data = await downloadPdf(source, this.onProgress, controller.signal, this.fetcher);
+      const progress = value => { if (generation === this.generation) this.onProgress(value); };
+      if (source.load) options.data = await source.load(progress, controller.signal);
+      else if (full) options.data = await downloadPdf(source, progress, controller.signal, this.fetcher);
       else Object.assign(options, { url: source.url, httpHeaders: source.headers, disableAutoFetch: true, disableStream: true });
       if (generation !== this.generation) return;
       task = pdfjs.getDocument(options);
@@ -114,6 +115,7 @@ export class PdfViewer {
       const number = clamp(Math.floor(page), 1, doc.numPages);
       this.scroller.scrollTop = number === 1 ? 0 : this.tops[number - 1];
       this.scroller.scrollLeft = 0;
+      this.onPage(number, doc.numPages);
       this.onReady(doc.numPages);
       this.schedule();
     } catch (error) {
@@ -123,7 +125,7 @@ export class PdfViewer {
         this.onProgress({ retry: true });
         return this.open(source, page, true, preserve);
       }
-      this.onError(error);
+      return this.onError(error);
     }
   }
 
@@ -234,7 +236,7 @@ export class PdfViewer {
         if (!this.full && !this.source?.load && canRetry(error)) {
           this.onProgress({ retry: true });
           await this.open(this.source, currentPage(this.tops, this.scroller.scrollTop, this.scroller.clientHeight), true, true);
-        } else { this.onError(error); this.renderFailed = true; }
+        } else { this.renderFailed = true; this.onError(error); }
       }
     } finally {
       this.pumping = false;

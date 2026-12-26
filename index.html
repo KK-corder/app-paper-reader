@@ -39,6 +39,8 @@
       <header class="toolbar reader-toolbar"><button id="back-list">‹ 一覧</button><h1 id="reader-title"></h1><button id="read-toggle">読了にする</button><button id="sheet-toggle" aria-expanded="false" aria-controls="info-panel">情報を開く</button></header>
       <main id="reader-layout" class="reader-layout">
         <section id="pdf-panel" class="pdf-panel" aria-label="PDF">
+          <div id="pdf-language" role="group" aria-label="PDF の言語" hidden><button id="pdf-original" aria-pressed="true">原文</button><button id="pdf-translation" aria-pressed="false">訳</button></div>
+          <p id="translation-message" role="status" hidden></p>
           <div class="pdf-toolbar"><span id="page-counter" aria-live="polite">— / —</span><div><button id="zoom-out" aria-label="PDF を縮小">−</button><span id="zoom-label">100%</span><button id="zoom-in" aria-label="PDF を拡大">＋</button></div></div>
           <p id="pdf-status" role="status" hidden></p>
           <div id="pdf-scroll" class="pdf-scroll" tabindex="0" aria-label="PDF をスクロール"><div id="pdf-pages" class="pdf-pages"></div></div>

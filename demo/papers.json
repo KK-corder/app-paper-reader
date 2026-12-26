@@ -368,6 +368,52 @@
       "title_jp": "見つからない PDF の架空の例",
       "added": "2026-10-18T12:00:00+09:00",
       "comment": ""
+    },
+    {
+      "authors": "Demo Author A; Demo Author B（架空）",
+      "year": 2026,
+      "venue": "Fictional Reading Workshop",
+      "type": "Demo",
+      "doi": "10.0000/fictional-reader-demo",
+      "tags": [
+        "訳のデモ"
+      ],
+      "importance": "★",
+      "read_status": "未読",
+      "bibtex": "@misc{fictional_reader_demo,\n  title = {A Fictional Reading Garden},\n  author = {Demo Author},\n  year = {2026}\n}",
+      "pdf": {
+        "name": "translation-long.pdf",
+        "drive_id": null
+      },
+      "summary": [],
+      "id": "demo-translation-long",
+      "title": "Fictional Translation Demo (long)",
+      "title_jp": "訳の切り替え（原文3ページ・訳4ページ）",
+      "added": "2026-10-17T12:00:00+09:00",
+      "comment": ""
+    },
+    {
+      "authors": "Demo Author A; Demo Author B（架空）",
+      "year": 2026,
+      "venue": "Fictional Reading Workshop",
+      "type": "Demo",
+      "doi": "10.0000/fictional-reader-demo",
+      "tags": [
+        "訳のデモ"
+      ],
+      "importance": "★",
+      "read_status": "未読",
+      "bibtex": "@misc{fictional_reader_demo,\n  title = {A Fictional Reading Garden},\n  author = {Demo Author},\n  year = {2026}\n}",
+      "pdf": {
+        "name": "translation-short.pdf",
+        "drive_id": null
+      },
+      "summary": [],
+      "id": "demo-translation-short",
+      "title": "Fictional Translation Demo (short)",
+      "title_jp": "訳の切り替え（原文3ページ・訳2ページ）",
+      "added": "2026-10-17T12:00:00+09:00",
+      "comment": ""
     }
   ],
   "feed": [

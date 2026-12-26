@@ -12,7 +12,7 @@ const memory = () => { const values = new Map(); return { values, getItem: key =
 
 test('library orders stars descending regardless of read status; filters tags and Japanese titles', () => {
   const { papers } = normalizeLibrary(fixture);
-  assert.deepEqual(selectPapers(papers).map(p => p.id), ['demo-read', 'demo-first', 'demo-long', 'demo-no-pdf', 'demo-empty', 'demo-missing']);
+  assert.deepEqual(selectPapers(papers).map(p => p.id), ['demo-read', 'demo-first', 'demo-long', 'demo-no-pdf', 'demo-empty', 'demo-missing', 'demo-translation-long', 'demo-translation-short']);
   assert.deepEqual(selectPapers(papers, '光の模').map(p => p.id), ['demo-first']);
   assert.deepEqual(selectPapers(papers, '積み木').map(p => p.id), ['demo-first']);
   assert.equal(selectPapers(papers, 'EMPTY')[0].id, 'demo-empty');

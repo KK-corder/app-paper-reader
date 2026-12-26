@@ -125,3 +125,29 @@ test('full download sends Authorization without caching, reports bytes, classifi
   assert.deepEqual(progress.at(-1), { loaded: 3, total: 3 });
   await assert.rejects(downloadPdf({ url: 'missing' }, () => {}, undefined, async () => ({ ok: false, status: 404 })), error => error.status === 404);
 });
+
+test('late source data/progress and full-download results cannot reach a replacement document', async () => {
+  for (const full of [false, true]) for (const fails of [false, true]) {
+    const h = harness();
+    let release, reject, oldProgress, signal;
+    const pending = new Promise((yes, no) => { release = yes; reject = no; });
+    const source = full ? { url: 'slow.pdf' } : { load(progress, currentSignal) {
+      oldProgress = progress; signal = currentSignal; return pending;
+    } };
+    if (full) h.viewer.fetcher = async (_, options) => { signal = options.signal; await pending; return new Response(new Uint8Array([1])); };
+    const opening = h.viewer.open(source, 4, full);
+    await eventually(() => signal);
+    await h.viewer.open({ url: 'new.pdf' }, 2);
+    await eventually(() => h.positions.length);
+    assert.equal(signal.aborted, true);
+    const previousProgress = [...h.progress];
+    if (oldProgress) oldProgress({ loaded: 999 });
+    if (fails) reject(new Error('late failure')); else release(new Uint8Array([1]));
+    await opening;
+    assert.deepEqual(h.progress, previousProgress);
+    assert.deepEqual(h.positions.at(-1), [2, 12]);
+    assert.equal(h.options.length, 1);
+    assert.equal(h.errors.length, 0);
+    h.viewer.close();
+  }
+});

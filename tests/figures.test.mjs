@@ -249,7 +249,7 @@ test('demo PNGs include portrait/landscape images under 40KB; compact CSS reserv
     const scale = Math.min(88 / width, 66 / height);
     assert.ok(width * scale <= 88 && height * scale <= 66);
   }
-  assert.equal(dimensions.length, fixture.papers.length * 2 / 3);
+  assert.equal(dimensions.length, 4);
   assert.ok(dimensions.some(([w, h]) => h > w));
   assert.ok(dimensions.some(([w, h]) => w > 2 * h));
   const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');

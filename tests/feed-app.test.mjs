@@ -109,7 +109,7 @@ test('demo shows today summaries, a collapsed abstract, five waiting papers, and
   dom.$('filter').value = 'no-matching-paper';
   await dom.$('filter').emit('input');
   await button(dom.$('status-filters'), '読了').emit('click');
-  assert.equal(dom.$('count').textContent, '0 本 / 6 本');
+  assert.equal(dom.$('count').textContent, '0 本 / 8 本');
   assert.equal(dom.$('feed-list').textContent, text);
   assert.equal(card(dom).descendants('details')[0].open, true);
 });
