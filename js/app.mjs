@@ -7,6 +7,8 @@ import { createComments, COMMENT_LIMIT, commentLength } from './comments.mjs';
 import { createFeed, demoFeedDates, feedPaper, japanDay, manualUploadMessage, validatePdf } from './feed.mjs';
 import { renderFeed } from './feed-view.mjs';
 import { createFigureLoader, observeFigures } from './figures.mjs';
+import { createMarkers } from './markers.mjs';
+import { createMarkerView } from './marker-view.mjs';
 import { PdfViewer } from './pdf-viewer.mjs';
 
 export function element(document, tag, text, className) {
@@ -126,6 +128,8 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
   let readingError = '';
   let commentError = '';
   let feedError = '';
+  let markerError = '';
+  let markerView;
   let uploading = false;
   let waitingExpanded = false;
   let listScrollTop = 0;
@@ -137,6 +141,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
 
   function show(name) {
     if (view === 'list') listScrollTop = $('library-scroll').scrollTop;
+    if (view === 'reader' && name !== 'reader') markerView?.closeEditor();
     view = name;
     for (const candidate of ['start', 'list', 'reader', 'settings']) $(`${candidate}-view`).hidden = candidate !== name;
     if (name === 'reader') viewer.schedule();
@@ -191,7 +196,18 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
       if (error?.status === 401) $('key-banner').hidden = false;
     },
   });
-  const flushRecords = () => Promise.all([reading.flush(), feed.flush(), comments.flush()]);
+  const markers = createMarkers(store, drive, { demo,
+    onChange: () => { markerView?.draw(); readingUI(); },
+    onError: (message, error) => {
+      if (!message && $('notice').textContent === markerError) notify('');
+      markerError = message;
+      readingUI();
+      if (message) notify(message);
+      if (error?.status === 401) keyProblem();
+    },
+  });
+  markers.seedDemo();
+  const flushRecords = () => Promise.all([reading.flush(), feed.flush(), comments.flush(), markers.flush()]);
 
   function drawFeed() {
     renderFeed(document, $('feed-list'), (library.feed || []).map(item => feed.item(item, library.generated)), {
@@ -250,7 +266,8 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
   function readingUI() {
     const count = reading.pendingCount() + feed.pendingCount() + comments.pendingCount();
     $('reading-pending').textContent = count ? `未送信の記録: ${count} 件` : '';
-    $('reading-error').textContent = [readingError, feedError, commentError].filter(Boolean).join('\n');
+    $('marker-pending').textContent = markers.pendingCount() ? `未送信のマーカー: ${markers.pendingCount()} 件` : '';
+    $('reading-error').textContent = [readingError, feedError, commentError, markerError].filter(Boolean).join('\n');
   }
   function drawReading() {
     $('read-toggle').hidden = !!activePaper.feedKey;
@@ -274,6 +291,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
       $('pdf-status').textContent = progress.retry ? '分割読み込みができないため、PDF 全体を読み直しています…' : `PDF を読み込み中… ${progress.total ? `${Math.min(100, Math.round(progress.loaded / progress.total * 100))}%` : progress.loaded ? `${(progress.loaded / 1048576).toFixed(1)} MB` : ''}`;
     },
     onReady: () => { $('pdf-status').hidden = true; },
+    onLayout: () => markerView?.draw(),
     onError: error => {
       if (activeSide === 'translation') return translationFailed();
       if (error.status === 401) keyProblem();
@@ -283,6 +301,8 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     },
     fetcher,
   });
+
+  markerView = createMarkerView({ document, window, viewer, markers, scroller: $('pdf-scroll') });
 
   const statusButtons = new Map();
   const tagButtons = new Map();
@@ -457,7 +477,10 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     translationController?.abort();
     translationController = new AbortController();
     const { signal } = translationController;
+    markerView.setContext(null);
     activePaper = paper;
+    // 印の取得は PDF を待たせない。失敗時も端末の印を残す。
+    if (library.papers.some(item => item.id === paper.id)) void markers.load(paper.id);
     activeSide = 'original';
     translationSource = null;
     $('pdf-language').hidden = true;
@@ -520,8 +543,10 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     const request = epoch;
     const key = pageKey(paper.id);
     const page = side === 'translation' ? store.translationPage(key) ?? store.page(key) : store.page(key);
+    markerView.setContext(null);
     viewer.close();
     activeSide = side;
+    markerView.setContext(library.papers.some(item => item.id === paper.id) ? { id: paper.id, side } : null);
     $('pdf-original').setAttribute('aria-pressed', String(side === 'original'));
     $('pdf-translation').setAttribute('aria-pressed', String(side === 'translation'));
     if (!keepMessage) $('translation-message').hidden = true;
@@ -609,6 +634,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     pdfController?.abort();
     translationController?.abort();
     viewer.close();
+    markerView.setContext(null);
     activePaper = null;
     show('list'); drawList();
   });
@@ -648,6 +674,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     epoch++;
     pdfController?.abort(); translationController?.abort(); viewer.close();
     if (activePaper) { activePaper = null; previousView = 'list'; }
+    markerView.setContext(null);
     store.clearReading(); pdfAvailability.clear(); setWidth(50); settingsUI();
     $('settings-message').textContent = '読んだページ・パネル幅を消しました。';
   });
@@ -659,7 +686,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
   await loadList();
   await flushRecords();
   if ('serviceWorker' in window.navigator) window.navigator.serviceWorker.register('./sw.js').catch(() => notify('アプリの殻を保存できませんでした。通信がある状態で利用してください。'));
-  return { store, viewer, openPaper, loadList, dispose() { epoch++; figures.disconnect(); figureLoader.clear(); window.removeEventListener('online', online); for (const url of demoPdfs.values()) URL.revokeObjectURL(url); listingController?.abort(); pdfController?.abort(); translationController?.abort(); viewer.close(); } };
+  return { store, viewer, markers, markerView, openPaper, loadList, dispose() { markerView.dispose(); epoch++; figures.disconnect(); figureLoader.clear(); window.removeEventListener('online', online); for (const url of demoPdfs.values()) URL.revokeObjectURL(url); listingController?.abort(); pdfController?.abort(); translationController?.abort(); if (viewer.dispose) viewer.dispose(); else viewer.close(); } };
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') startApp({ window, document }).catch(() => {

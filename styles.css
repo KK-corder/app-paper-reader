@@ -146,3 +146,27 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; padding: 
 .paper-comment small { font-size: 10px; margin-right: 5px; }
 #comment-editor { display: block; width: 100%; max-width: 100%; min-width: 0; padding: 10px; line-height: 1.6; resize: vertical; }
 .tabs { min-width: 0; flex-wrap: wrap; }
+
+/* pdf.js の透明な文字の層（試作と同じ重ね方）。 */
+.textLayer { position: absolute; text-align: initial; inset: 0; overflow: clip; opacity: 1; line-height: 1; -webkit-text-size-adjust: none; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; z-index: 1; user-select: text; -webkit-user-select: text;
+  --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
+.textLayer span, .textLayer br { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
+.textLayer span.markedContent { top: 0; height: 0; }
+.textLayer ::selection { background: rgba(0, 90, 255, .25); }
+.marker-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.marker-yellow { background: #ffe14d; }
+.marker-blue { background: #7fc4ff; }
+.marker-red { background: #ff8f8f; }
+.marker-rect { position: absolute; opacity: .42; mix-blend-mode: multiply; border: 0; border-radius: 2px; padding: 0; min-height: 0; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.marker-rect:focus-visible { opacity: .8; }
+.marker-dot { position: absolute; right: -3px; top: -9px; font-size: 12px; color: #102c37; }
+.marker-popup { position: fixed; z-index: 20; width: max-content; max-width: calc(100vw - 16px); padding: 8px; background: white; border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 3px 16px #20343740; font-size: 14px; }
+.marker-actions { display: flex; gap: 6px; margin-top: 4px; }
+.marker-actions button { min-width: 44px; min-height: 44px; }
+#marker-message { max-width: 230px; margin: 4px 0 0; }
+#marker-message:empty { display: none; }
+#marker-editor { width: 280px; max-height: calc(100dvh - 16px); overflow: auto; }
+#marker-note { width: 100%; resize: vertical; }
+#marker-color { padding: 4px; }
+
+.hiddenCanvasElement { position: absolute; top: 0; left: 0; width: 0; height: 0; visibility: hidden; pointer-events: none; }

@@ -23,6 +23,12 @@ export function createStore(storage, onError = () => {}) {
       overrides: saved.comments?.overrides && typeof saved.comments.overrides === 'object' ? saved.comments.overrides : {},
       lastAt: Number(saved.comments?.lastAt) || 0,
     },
+    markers: {
+      events: Array.isArray(saved.markers?.events) ? saved.markers.events : [],
+      pending: Array.isArray(saved.markers?.pending) ? saved.markers.pending : [],
+      lastAt: Number(saved.markers?.lastAt) || 0,
+      demoSeeded: saved.markers?.demoSeeded === true,
+    },
     reading: {
       pending: Array.isArray(saved.reading?.pending) ? saved.reading.pending : [],
       overrides: saved.reading?.overrides && typeof saved.reading.overrides === 'object' ? saved.reading.overrides : {},
@@ -42,7 +48,7 @@ export function createStore(storage, onError = () => {}) {
       if (write()) return true;
       // 入りきらないときは控えだけを捨てて、ほかの記録（未送信の読了など）を残す
       if (state.snapshot) { state.snapshot = null; if (write()) return true; }
-      onError('端末に保存できません。読了・コメントの記録・ページ・合言葉は、閉じると失われます。');
+      onError('端末に保存できません。読了・コメント・マーカーの記録・ページ・合言葉は、閉じると失われます。');
       return false;
     },
     saveSnapshot(library, feedLog, at = Date.now()) {

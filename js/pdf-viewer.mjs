@@ -36,8 +36,8 @@ function canRetry(error) {
 }
 
 export class PdfViewer {
-  constructor(scroller, pages, { onPage, onProgress, onError, onReady, getLibrary = pdfLibrary, fetcher = fetch }) {
-    Object.assign(this, { scroller, pages, onPage, onProgress, onError, onReady, getLibrary, fetcher });
+  constructor(scroller, pages, { onPage, onProgress, onError, onReady, onLayout = () => {}, getLibrary = pdfLibrary, fetcher = fetch }) {
+    Object.assign(this, { scroller, pages, onPage, onProgress, onError, onReady, onLayout, getLibrary, fetcher });
     this.zoom = 1;
     this.generation = 0;
     this.rows = [];
@@ -50,6 +50,8 @@ export class PdfViewer {
     this.scroller.addEventListener('touchcancel', e => this.touchEnd(e), { passive: false });
     // Safari also emits gesture events; prevent its page-level zoom inside the PDF only.
     for (const type of ['gesturestart', 'gesturechange', 'gestureend']) this.scroller.addEventListener(type, e => e.preventDefault(), { passive: false });
+    this.selectionListener = () => this.schedule();
+    this.pages.ownerDocument.addEventListener('selectionchange', this.selectionListener);
     this.resizeObserver = new ResizeObserver(() => {
       clearTimeout(this.resizeTimer);
       this.resizeTimer = setTimeout(() => {
@@ -72,6 +74,7 @@ export class PdfViewer {
     try {
       const pdfjs = await this.getLibrary();
       if (generation !== this.generation) return;
+      this.pdfjs = pdfjs;
       const options = {
         cMapUrl: new URL('cmaps/', vendor).href, cMapPacked: true,
         standardFontDataUrl: new URL('standard_fonts/', vendor).href,
@@ -97,6 +100,7 @@ export class PdfViewer {
       if (generation !== this.generation) return;
       const oldTask = this.documentTask;
       this.cancelRenders();
+      for (const row of this.rows) this.dropText(row);
       this.doc = doc;
       this.documentTask = task;
       if (oldTask && oldTask !== task) { this.tasks.delete(oldTask); await oldTask.destroy(); }
@@ -133,6 +137,7 @@ export class PdfViewer {
     this.generation++;
     this.controller?.abort();
     this.cancelRenders();
+    for (const row of this.rows) this.dropText(row);
     for (const task of this.tasks) task.destroy().catch(() => {});
     this.tasks.clear();
     this.doc = null;
@@ -158,8 +163,12 @@ export class PdfViewer {
     this.pages.style.height = `${layout.height}px`;
     this.rows.forEach((row, index) => {
       row.layout = layout.pages[index];
+      row.element.style.setProperty('--scale-factor', row.layout.scale);
+      row.element.style.setProperty('--total-scale-factor', row.layout.scale);
+      if (row.textReady && row.textLayer) row.textLayer.update({ viewport: row.textViewport.clone({ scale: row.layout.scale }) });
       Object.assign(row.element.style, { top: `${row.layout.top}px`, left: `${Math.max(12, (layout.width - row.layout.width) / 2)}px`, width: `${row.layout.width}px`, height: `${row.layout.height}px` });
     });
+    this.onLayout();
   }
 
   relayout(nextZoom = this.zoom, anchor) {
@@ -185,9 +194,11 @@ export class PdfViewer {
     const top = this.scroller.scrollTop;
     const height = this.scroller.clientHeight;
     this.onPage(currentPage(this.tops, top, height), this.doc.numPages);
-    this.rows.forEach(row => {
+    const pinned = this.selectedRows();
+    this.rows.forEach((row, index) => {
       const nearby = row.layout.top + row.layout.height >= top - height * 0.5 && row.layout.top <= top + height * 1.5;
       row.wanted = nearby;
+      if (!nearby && !pinned.has(index)) this.dropText(row);
       if (!nearby) {
         row.render?.cancel();
         if (row.canvas) { row.canvas.width = 0; row.canvas.height = 0; row.canvas.remove(); row.canvas = null; row.revision = -1; }
@@ -202,7 +213,7 @@ export class PdfViewer {
     const generation = this.generation;
     try {
       while (generation === this.generation && this.doc) {
-        const index = this.rows.findIndex(row => row.wanted && row.revision !== this.revision);
+        const index = this.rows.findIndex(row => row.wanted && (row.revision !== this.revision || (this.pdfjs.TextLayer && !row.textReady)));
         if (index < 0) break;
         const row = this.rows[index];
         const revision = this.revision;
@@ -221,10 +232,12 @@ export class PdfViewer {
           await render.promise;
           if (generation === this.generation && revision === this.revision && row.wanted) {
             if (row.canvas) { row.canvas.width = 0; row.canvas.height = 0; }
-            row.element.replaceChildren(canvas);
+            row.canvas?.remove();
+            row.element.append(canvas);
             row.canvas = canvas;
             row.revision = revision;
             this.onReady(this.doc.numPages);
+            await this.renderText(row, page, viewport, generation, revision);
           } else { canvas.width = 0; canvas.height = 0; }
         } catch (error) {
           canvas.width = 0; canvas.height = 0;
@@ -240,11 +253,60 @@ export class PdfViewer {
       }
     } finally {
       this.pumping = false;
-      if (!this.renderFailed && this.rows.some(row => row.wanted && row.revision !== this.revision)) this.schedule();
+      if (!this.renderFailed && this.rows.some(row => row.wanted && (row.revision !== this.revision || (this.pdfjs.TextLayer && !row.textReady)))) this.schedule();
     }
   }
 
-  cancelRenders() { this.renderFailed = false; for (const row of this.rows) row.render?.cancel(); }
+  selectedRows() {
+    const selection = this.pages.ownerDocument.getSelection?.();
+    const pinned = new Set();
+    if (!selection?.rangeCount) return pinned;
+    const range = selection.getRangeAt(0);
+    // 選択途中の anchor（collapsed の間も）と、間にあるページも保持する。
+    this.rows.forEach((row, index) => { if (row.textElement && (row.textElement.contains(range.startContainer)
+      || row.textElement.contains(range.endContainer) || (!selection.isCollapsed && range.intersectsNode(row.textElement)))) pinned.add(index); });
+    return pinned;
+  }
+
+  dropText(row) {
+    row.textLayer?.cancel();
+    row.textElement?.remove();
+    row.textLayer = null; row.textElement = null; row.textReady = false;
+  }
+
+  async renderText(row, page, viewport, generation, revision) {
+    if (!this.pdfjs.TextLayer || row.textReady) return;
+    const valid = () => generation === this.generation && revision === this.revision && row.wanted;
+    let layer;
+    try {
+      const content = await page.getTextContent();
+      if (!valid()) return;
+      const element = this.pages.ownerDocument.createElement('div');
+      element.className = 'textLayer';
+      row.textElement = element;
+      row.textViewport = viewport;
+      row.element.append(element);
+      layer = new this.pdfjs.TextLayer({ textContentSource: content, container: element, viewport });
+      row.textLayer = layer;
+      await layer.render();
+      if (!valid() || row.textLayer !== layer) { if (row.textLayer === layer) this.dropText(row); return; }
+      row.textReady = true;
+    } catch {
+      // 文字の層を作れない PDF でも canvas の表示は続ける。
+      if (valid() && (!layer || row.textLayer === layer)) { this.dropText(row); row.textReady = true; }
+    }
+  }
+
+  cancelRenders() {
+    this.renderFailed = false;
+    for (const row of this.rows) { row.render?.cancel(); if (!row.textReady) this.dropText(row); }
+  }
+
+  dispose() {
+    this.close();
+    this.pages.ownerDocument.removeEventListener('selectionchange', this.selectionListener);
+    this.resizeObserver.disconnect?.();
+  }
 
   touchStart(event) {
     if (event.touches.length !== 2 || !this.doc) return;

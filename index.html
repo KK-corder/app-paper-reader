@@ -42,6 +42,15 @@
           <div id="pdf-language" role="group" aria-label="PDF の言語" hidden><button id="pdf-original" aria-pressed="true">原文</button><button id="pdf-translation" aria-pressed="false">訳</button></div>
           <p id="translation-message" role="status" hidden></p>
           <div class="pdf-toolbar"><span id="page-counter" aria-live="polite">— / —</span><div><button id="zoom-out" aria-label="PDF を縮小">−</button><span id="zoom-label">100%</span><button id="zoom-in" aria-label="PDF を拡大">＋</button></div></div>
+          <div id="marker-toolbar" class="marker-popup" role="group" aria-label="マーカーを付ける" hidden>
+            <div class="marker-actions"><button id="marker-yellow" class="marker-yellow" aria-label="黄">黄</button><button id="marker-blue" class="marker-blue" aria-label="青">青</button><button id="marker-red" class="marker-red" aria-label="赤">赤</button><button id="marker-sticky">付箋</button></div>
+            <p id="marker-message" role="status"></p>
+          </div>
+          <div id="marker-editor" class="marker-popup" role="dialog" aria-label="マーカーの編集" hidden>
+            <label for="marker-note">メモ（200字まで）</label><textarea id="marker-note" rows="3"></textarea>
+            <label for="marker-color">色</label><select id="marker-color"><option value="yellow">黄</option><option value="blue">青</option><option value="red">赤</option></select>
+            <div class="marker-actions"><button id="marker-remove">消す</button><button id="marker-close">閉じる</button></div>
+          </div>
           <p id="pdf-status" role="status" hidden></p>
           <div id="pdf-scroll" class="pdf-scroll" tabindex="0" aria-label="PDF をスクロール"><div id="pdf-pages" class="pdf-pages"></div></div>
         </section>
@@ -64,7 +73,7 @@
             <button id="key-save" type="button">保存</button>
           </div>
         </section>
-        <section><h2>読了・フィード・コメントの記録</h2><p id="reading-pending" role="status"></p><p id="reading-error" role="status"></p></section>
+        <section><h2>読了・フィード・コメントの記録</h2><p id="reading-pending" role="status"></p><p id="marker-pending" role="status"></p><p id="reading-error" role="status"></p></section>
         <section><h2>端末に覚えたもの</h2><button id="clear-reading">読んだページ・パネル幅を消す</button><p class="muted">合言葉と、前回の内容の控えは残ります。</p></section>
         <p id="settings-message" role="status"></p>
       </main>

@@ -81,9 +81,11 @@ test('one storage key persists page 7, split bounds, key and snapshot; clear kee
 
 test('a snapshot that does not fit is dropped alone; pending records and the key are kept', () => {
   const values = new Map();
-  const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => { if (value.length > 600) throw new Error('quota'); values.set(key, value); } };
+  let quota;
+  const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => { if (value.length > quota) throw new Error('quota'); values.set(key, value); } };
   const messages = [];
   const store = createStore(storage, message => messages.push(message));
+  quota = JSON.stringify(store.state).length + 230;
   store.state.key = 'k';
   store.state.reading.pending.push({ path: 'p', event: { id: 'paper' } });
   assert.equal(store.saveSnapshot({ papers: [{ id: 'x'.repeat(700) }] }, []), false);

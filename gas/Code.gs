@@ -1,11 +1,11 @@
 // 論文リーダーの Apps Script（本人の Google アカウントで動くウェブアプリ）。
 // アプリから合言葉つきで頼まれたことだけを、survey/ の中だけでする。
-// できること: papers.json・feed_log.json を読む／3 つの記録に追記する／survey の中の PDF・図を読む／PDF を survey 直下に新しく作る。
+// できること: papers.json・feed_log.json・marker_log.json を読む／4 つの記録に追記する／survey の中の PDF・図を読む／PDF を survey 直下に新しく作る。
 // 設定はスクリプト プロパティだけ（コードに入れない）: SURVEY_FOLDER_ID（survey/ のフォルダ ID）・READER_SECRET（32 文字以上の合言葉）。
-// ログに合言葉・論文の中身・コメントを書かない。
+// ログに合言葉・論文の中身・コメント・マーカーを書かない。
 // 手順書: docs/setup-apps-script.md
 
-var LOGS = ['reading_log.json', 'feed_log.json', 'comment_log.json'];
+var LOGS = ['reading_log.json', 'feed_log.json', 'comment_log.json', 'marker_log.json'];
 var COMMENT_LIMIT = 1000;
 var PDF_LIMIT = 30 * 1024 * 1024;
 
@@ -50,6 +50,12 @@ function handle_(raw) {
         if (log === null) return { ok: true, events: [] };
         if (!log || !Array.isArray(log.events) || !log.events.every(validFeedEvent_)) return { ok: false, error: 'corrupt-log' };
         return { ok: true, events: log.events };
+      }
+      case 'markerLog': {
+        var markers = readJson_(folders.reader, 'marker_log.json', false);
+        if (markers === null) return { ok: true, events: [] };
+        if (!markers || !Array.isArray(markers.events) || !markers.events.every(function (e) { return shapeEvent_('marker_log.json', e) !== null; })) return { ok: false, error: 'corrupt-log' };
+        return { ok: true, events: markers.events.map(function (e) { return shapeEvent_('marker_log.json', e); }) };
       }
       case 'append': return withLock_(function () { return append_(folders.reader, req.name, req.event); });
       case 'findPdf': return { ok: true, id: findPdf_(folders, req.name) };
@@ -102,6 +108,25 @@ function validFeedEvent_(e) {
 // 追記する 1 件をファイルごとの形にそろえる（今の Drive.appendLog と同じ形）。形が違えば null
 function shapeEvent_(name, e) {
   if (!e || typeof e !== 'object') return null;
+  if (name === 'marker_log.json') {
+    if (!str_(e.mid) || !str_(e.id) || ['add', 'edit', 'remove'].indexOf(e.action) < 0 || !isJapanTime_(e.at)) return null;
+    var marker = { mid: e.mid, action: e.action, id: e.id };
+    if (e.action === 'add') {
+      if (['original', 'translation'].indexOf(e.side) < 0 || !Number.isInteger(e.page) || e.page < 1
+        || !Array.isArray(e.rects) || e.rects.length < 1 || e.rects.length > 60
+        || !e.rects.every(function (rect) { return Array.isArray(rect) && rect.length === 4 && rect.every(function (n) { return Number.isFinite(n) && n >= 0 && n <= 1; }); })
+        || typeof e.text !== 'string' || Array.from(e.text).length > 2000) return null;
+      marker.side = e.side; marker.page = e.page;
+    }
+    if (e.action !== 'remove') {
+      if (['yellow', 'blue', 'red'].indexOf(e.color) < 0 || typeof e.note !== 'string' || Array.from(e.note).length > 200) return null;
+      marker.color = e.color;
+    }
+    if (e.action === 'add') { marker.rects = e.rects; marker.text = e.text; }
+    if (e.action !== 'remove') marker.note = e.note;
+    marker.at = e.at;
+    return marker;
+  }
   if (name === 'reading_log.json') {
     if (!str_(e.id) || ['未読', '読了'].indexOf(e.read_status) < 0 || !isJapanTime_(e.at)) return null;
     return { id: e.id, read_status: e.read_status, at: e.at };
@@ -138,7 +163,7 @@ function append_(reader, name, event) {
   try { log = JSON.parse(file.getBlob().getDataAsString('UTF-8')); } catch (err) { return { ok: false, error: 'corrupt-log' }; }
   if (!log || !Array.isArray(log.events) || !log.events.every(function (e) { return shapeEvent_(name, e) !== null; })) return { ok: false, error: 'corrupt-log' };
   // 前の書き込みの返事が途中で消えても、同じ記録を二重にしない
-  for (var i = 0; i < log.events.length; i++) if (log.events[i] && sameEvent_(log.events[i], row)) return { ok: true, added: false };
+  for (var i = 0; i < log.events.length; i++) if (log.events[i] && (name === 'marker_log.json' ? log.events[i].mid === row.mid && log.events[i].action === row.action && log.events[i].at === row.at : sameEvent_(log.events[i], row))) return { ok: true, added: false };
   log.events.push(row);
   file.setContent(JSON.stringify(log));
   return { ok: true, added: true };

@@ -217,3 +217,63 @@ test('lock: acquisition failure writes nothing; success, rejection and exception
     assert.equal(held, false);
   }
 });
+
+const markerAdd = { mid: 'm1', action: 'add', id: 'p1', side: 'original', page: 3, color: 'yellow',
+  rects: [[0.1234, 0.2345, 0.3456, 0.0123]], text: '', note: '', at: '2026-12-27T10:00:00+09:00' };
+const markerEdit = { mid: 'm1', action: 'edit', id: 'p1', color: 'blue', note: '', at: '2026-12-27T11:00:00+09:00' };
+const markerRemove = { mid: 'm1', action: 'remove', id: 'p1', at: '2026-12-27T12:00:00+09:00' };
+
+test('marker shape: add/edit/remove required fields, all bounds, enums, time and stripping', () => {
+  const { context } = boot();
+  const shape = e => JSON.parse(JSON.stringify(context.shapeEvent_('marker_log.json', e)));
+  for (const row of [markerAdd, markerEdit, markerRemove]) {
+    assert.deepEqual(shape(row), row);
+    for (const field of Object.keys(row)) {
+      const missing = { ...row }; delete missing[field];
+      assert.equal(shape(missing), null, `${row.action}: missing ${field}`);
+    }
+  }
+  for (const extra of [
+    { mid: '' }, { id: '' }, { action: 'other' }, { side: 'other' }, { color: 'green' },
+    { page: 0 }, { page: -1 }, { page: 1.2 }, { page: '1' },
+    { rects: [] }, { rects: Array(61).fill([0, 0, 0.1, 0.1]) }, { rects: [[0, 0, 1.01, 0.1]] },
+    { rects: [[-0.01, 0, 1, 1]] }, { rects: [[0, 0, 1]] }, { rects: [['0', 0, 1, 1]] }, { rects: [[0, 0, NaN, 1]] },
+    { text: '字'.repeat(2001) }, { note: '😀'.repeat(201) }, { at: '2026-12-27T10:00:00Z' },
+    { at: '2026-12-27T10:00:00+00:00' }, { at: 'garbage+09:00' }, { at: null },
+  ]) assert.equal(shape({ ...markerAdd, ...extra }), null, JSON.stringify(extra));
+  assert.ok(shape({ ...markerAdd, text: '😀'.repeat(2000), note: '😀'.repeat(200), rects: Array(60).fill([0, 0, 1, 1]) }));
+  assert.deepEqual(shape({ ...markerAdd, ...markerEdit, extra: 'discard' }), markerEdit);
+  assert.deepEqual(shape({ ...markerAdd, ...markerRemove, extra: 'discard' }), markerRemove);
+});
+
+test('markerLog is empty when absent, reads only reader, rejects every malformed row without overwriting', () => {
+  const app = boot();
+  const read = () => app.call({ key: SECRET, op: 'markerLog' });
+  assert.deepEqual(read(), { ok: true, events: [] });
+  app.file('outside', 'marker_log.json', 'other', [...Buffer.from(JSON.stringify({ events: [markerAdd] }))]);
+  assert.deepEqual(read(), { ok: true, events: [] });
+  const file = app.file('markers', 'marker_log.json', 'reader', [...Buffer.from(JSON.stringify({ events: [markerAdd] }))]);
+  assert.deepEqual(read(), { ok: true, events: [markerAdd] });
+  for (const bad of ['{invalid', '{}', JSON.stringify({ events: [markerAdd, { ...markerEdit, note: null }] })]) {
+    file.bytes = [...Buffer.from(bad)];
+    assert.deepEqual(read(), { ok: false, error: 'corrupt-log' });
+    assert.deepEqual(app.call({ key: SECRET, op: 'append', name: 'marker_log.json', event: markerRemove }), { ok: false, error: 'corrupt-log' });
+    assert.equal(file.writes, 0);
+  }
+  assert.deepEqual(app.logs, []);
+});
+
+test('marker append deduplicates lost response by mid/action/at, with rect arrays compared after serialization', () => {
+  const app = boot();
+  const append = event => app.call({ key: SECRET, op: 'append', name: 'marker_log.json', event });
+  assert.deepEqual(append(markerAdd), { ok: true, added: true });
+  assert.deepEqual(append(JSON.parse(JSON.stringify(markerAdd))), { ok: true, added: false });
+  assert.deepEqual(append({ ...markerAdd, color: 'red' }), { ok: true, added: false });
+  assert.deepEqual(append(markerEdit), { ok: true, added: true });
+  assert.deepEqual(append(markerRemove), { ok: true, added: true });
+  const file = [...app.files.values()].find(f => f.name === 'marker_log.json');
+  assert.equal(file.parent, 'reader');
+  assert.equal(JSON.parse(Buffer.from(file.bytes)).events.length, 3);
+  assert.deepEqual(app.call({ key: SECRET, op: 'append', name: '../marker_log.json', event: markerAdd }), { ok: false, error: 'not-allowed' });
+  assert.deepEqual(app.logs, []);
+});

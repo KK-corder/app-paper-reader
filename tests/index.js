@@ -10,3 +10,5 @@ import './feed-view.test.mjs';
 import './comments.test.mjs';
 import './figures.test.mjs';
 import './translation.test.mjs';
+import './markers.test.mjs';
+import './marker-view.test.mjs';

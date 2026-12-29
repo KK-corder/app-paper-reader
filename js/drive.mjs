@@ -1,3 +1,4 @@
+import { shapeMarkerEvent } from './markers.mjs';
 import { COMMENT_LIMIT, commentLength } from './comments.mjs';
 import { validatePdf, validFeedEvent } from './feed.mjs';
 
@@ -66,6 +67,16 @@ export class Drive {
     const { events } = await this.call('feedLog', {}, signal);
     if (!Array.isArray(events) || !events.every(validFeedEvent)) throw new Error('feed_log.json の記録を読めません。');
     return events;
+  }
+  async markerLog(signal) {
+    const { events } = await this.call('markerLog', {}, signal);
+    if (!Array.isArray(events) || !events.every(e => shapeMarkerEvent(e))) throw new Error('marker_log.json の記録を読めません。');
+    return events.map(shapeMarkerEvent);
+  }
+  async appendMarker(event) {
+    const row = shapeMarkerEvent(event);
+    if (!row) throw new Error('マーカーの記録の形式を確認してください。');
+    return this.append('marker_log.json', row);
   }
   async append(name, event) {
     const result = await this.call('append', { name, event });
