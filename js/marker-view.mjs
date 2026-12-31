@@ -54,7 +54,7 @@ export function selectedPages(selection, rows) {
   return result;
 }
 
-export function createMarkerView({ document, window, viewer, markers, scroller }) {
+export function createMarkerView({ document, window, viewer, markers, scroller, onEditorOpen = () => {} }) {
   const $ = id => document.getElementById(id);
   const bar = $('marker-toolbar'), editor = $('marker-editor');
   let context = null, editing = null, selections = [];
@@ -110,13 +110,24 @@ export function createMarkerView({ document, window, viewer, markers, scroller }
       }
     }
   }
+  // 色は 3 つの丸で選び、値は隠した select に持つ（閉じるときに読む）。
+  function showColor(color) {
+    $('marker-color').value = color;
+    for (const name of MARKER_COLORS) {
+      const swatch = $(`marker-color-${name}`);
+      swatch.setAttribute('aria-pressed', String(name === color));
+      swatch.classList.toggle('on', name === color);
+    }
+  }
   function openEditor(mark, rect) {
     if (!closeEditor()) return;
+    // 情報のシートの上に重ねない
+    onEditorOpen();
     editing = mark;
     bar.hidden = true;
     editor.hidden = false;
     $('marker-note').value = mark.note;
-    $('marker-color').value = mark.color;
+    showColor(mark.color);
     position(editor, rect);
     $('marker-note').focus();
   }
@@ -149,6 +160,7 @@ export function createMarkerView({ document, window, viewer, markers, scroller }
   listen(bar, 'pointerdown', event => event.preventDefault());
   for (const color of MARKER_COLORS) listen($(`marker-${color}`), 'click', () => add(color));
   listen($('marker-sticky'), 'click', () => add('yellow', true));
+  for (const color of MARKER_COLORS) listen($(`marker-color-${color}`), 'click', () => showColor(color));
   listen($('marker-note'), 'input', () => { $('marker-note').value = cutText($('marker-note').value, NOTE_LIMIT); });
   listen($('marker-close'), 'click', closeEditor);
   listen($('marker-remove'), 'click', () => {

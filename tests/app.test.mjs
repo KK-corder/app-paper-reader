@@ -14,8 +14,8 @@ class Viewer {
   async open(source, page) { this.calls.push({ source, page }); this.callbacks.onReady(12); this.callbacks.onPage(page, 12); }
 }
 
-const rowText = row => row.children.find(n => n.className === 'paper-text');
-const rowTitle = row => rowText(row).children.find(n => n.className === 'muted paper-title-en')?.textContent
+const rowText = row => row.children.find(n => n.className === 'texts paper-text');
+const rowTitle = row => rowText(row).children.find(n => n.className === 't2 paper-title-en')?.textContent
   || rowText(row).children[0].children[0].textContent;
 
 const fixture = JSON.parse(await readFile(new URL('../demo/papers.json', import.meta.url)));
@@ -345,7 +345,7 @@ test('refreshed stale papers.json preserves the override until 24 hours, includi
   await dom.$('back-list').emit('click');
   library.generated = '2099-01-01T00:00:00+09:00';
   await dom.$('reload').emit('click');
-  assert.match(dom.$('paper-list').children[0].textContent, /未読/);
+  assert.doesNotMatch(dom.$('paper-list').children[0].textContent, /読了/);
   assert.deepEqual(app.store.state.reading.overrides, {});
   await dom.$('paper-list').children[0].emit('click');
   assert.equal(detailStatus(dom), '未読');
@@ -486,9 +486,10 @@ test('demo authors/comments, edit/save/list/restart/delete, length guard, draft 
   t.after(() => app.dispose());
   let $ = dom.$;
   const card = id => $('paper-list').children.find(n => rowTitle(n) === fixture.papers.find(p => p.id === id).title);
-  const comment = id => rowText(card(id)).children.find(n => n.className === 'paper-comment');
+  const comment = id => rowText(card(id)).children.find(n => n.className === 't2 paper-comment');
   for (const p of fixture.papers) {
-    assert.equal(rowText(card(p.id)).children.some(n => n.className === 'muted paper-authors'), !!p.authors);
+    const meta = rowText(card(p.id)).children.find(n => n.className === 't2 paper-authors');
+    assert.equal(!!meta?.children.some(n => !n.className && n.textContent === p.authors), !!p.authors);
     assert.equal(!!comment(p.id), !!p.comment);
     if (p.comment) assert.equal(comment(p.id).children[1].textContent, p.comment);
   }
@@ -497,7 +498,7 @@ test('demo authors/comments, edit/save/list/restart/delete, length guard, draft 
   assert.ok($('comment-editor').value.split('\n').length > 3);
   await $('details-tab').emit('keydown', { key: 'ArrowRight' });
   assert.equal($('comment-content').hidden, false);
-  assert.equal($('comment-tab').getAttribute('aria-selected'), 'true');
+  assert.equal($('comment-tab').getAttribute('aria-pressed'), 'true');
   assert.equal($('comment-save').disabled, true);
   const saved = '<img src=x>\n架空の編集したコメント';
   $('comment-editor').value = saved;
@@ -542,7 +543,7 @@ test('demo authors/comments, edit/save/list/restart/delete, length guard, draft 
   await app.openPaper({ ...fixture.papers[2], id: 'feed:example', feedKey: 'example', pdf: null });
   assert.equal($('comment-tab').hidden, true);
   await $('details-tab').emit('keydown', { key: 'ArrowRight' });
-  assert.equal($('summary-tab').getAttribute('aria-selected'), 'true');
+  assert.equal($('summary-tab').getAttribute('aria-pressed'), 'true');
   await $('comment-tab').emit('click');
   assert.equal($('comment-content').hidden, true);
   $('comment-editor').value = '禁止';

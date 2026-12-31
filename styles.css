@@ -1,172 +1,193 @@
-:root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans", sans-serif; color: #203437; background: #f4f6f5; --accent: #164e52; --border: #d8e0df; --pdf-width: 50%; }
-* { box-sizing: border-box; }
-[hidden] { display: none !important; }
-body { margin: 0; overflow: hidden; }
-button, input, select, textarea { font: inherit; font-size: 16px; }
-button, select, input, textarea { border: 1px solid var(--border); border-radius: 8px; background: white; color: inherit; }
-button { min-height: 40px; padding: 7px 12px; cursor: pointer; touch-action: manipulation; }
-button:hover { background: #eaf1ef; }
-button:disabled { opacity: .55; cursor: default; }
-button:focus-visible, a:focus-visible, [tabindex]:focus-visible { outline: 3px solid #399b94; outline-offset: -3px; }
-a { color: var(--accent); }
-h1, h2, p { margin-top: 0; }
-h1 { font-size: 19px; margin: 0; }
-h2 { font-size: 18px; }
-.muted, .list-caption { color: #586b6d; font-size: 13px; line-height: 1.65; }
-.primary { background: var(--accent); color: white; border-color: var(--accent); }
-.primary:hover { background: #286b6e; }
-#app { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+/* 論文リーダーだけの見た目。色・文字・部品は ui.css（_system/templates/pwa-ui の写し）を使い、
+   ここには画面の組み立てと、このアプリにしかない部品（PDF・マーカー・幅の仕切り・Figure の絵・星）だけを書く。 */
+
+/* PDF のページは端末がダークでも白（中身の紙の色。マーカーの 3 色と同じく変数にしない例外） */
+:root { --pdf-width: 50%; --page: #fff; }
+
+/* ---- 土台: 画面ごとに中でスクロールする（ページ全体はスクロールさせない。PDF のピンチとスクロールを守る） ---- */
+html, body { height: 100%; }
+body { max-width: none; min-height: 0; margin: 0; padding: 0; overflow: hidden; }
+#app { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
 .view { display: flex; flex: 1; min-height: 0; flex-direction: column; }
-.toolbar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: #fff; flex-shrink: 0; min-height: 56px; }
-.toolbar-actions { display: flex; gap: 8px; margin-left: auto; }
-.toolbar > .open-settings { margin-left: auto; }
-#notice, #key-banner { padding: 6px 12px; background: #fff2cd; flex-shrink: 0; font-size: 13px; }
-#key-banner { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.welcome { overflow-y: auto; max-width: 600px; margin: auto; padding: 24px; line-height: 1.7; }
-.welcome button { margin-bottom: 20px; }
-.eyebrow { color: var(--accent); font-size: 13px; font-weight: 600; }
-.badge { display: inline-block; font-size: 12px; padding: 3px 7px; border-radius: 5px; background: #e6efed; color: var(--accent); }
-.list-tools { padding: 8px 16px 0; min-width: 0; flex-shrink: 0; }
-#list-view { min-width: 0; }
-#list-view .toolbar button { min-height: 44px; }
-.filter-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 6px; }
-#status-filters { display: flex; gap: 4px; }
-.filter-row button { min-height: 44px; padding: 6px 8px; font-size: 14px; white-space: nowrap; }
-.tag-filters { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior-x: contain; margin-top: 6px; }
+.page-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.page { max-width: var(--max); margin: 0 auto; }
+.page main { padding-bottom: calc(env(safe-area-inset-bottom) + 32px); }
+.top { padding-top: 0; }
+.nav { position: relative; }
+a { color: var(--blue); }
+h1, h2 { font-weight: inherit; }
+h2.sec { font-weight: 400; }
+.large { font-weight: 700; }
+.nav-title { font-weight: 600; }
+.pdf-scroll:focus-visible, .info-content:focus-visible, .splitter:focus-visible, .cell:focus-visible { outline-offset: -2px; }
+
+/* 帯（合言葉がない・送れていない）。押すと設定 */
+.banner { display: block; width: 100%; flex: none; padding: 10px 16px; text-align: left; font-size: 15px; }
+
+/* ---- 一覧の画面 ---- */
+.nav > .badge { margin-left: 8px; }
+.compact-title { display: none; }
+.icon-btn:disabled { color: var(--label3); }
+.list-meta { display: flex; align-items: center; gap: 2px; min-height: var(--row); margin: 0 8px 0 32px; }
+.list-count { flex: 1; min-width: 0; font-size: 13px; color: var(--label2); font-variant-numeric: tabular-nums; }
+#snapshot-age { margin-left: 8px; color: var(--orange); }
+.list-meta .link-btn { padding: 0 8px; }
+.filter-more { padding-bottom: 8px; }
+.tag-filters { padding: 2px 16px 14px; }
 .tag-filters:empty { display: none; }
-.tag-filters button { flex: 0 0 auto; min-height: 36px; white-space: nowrap; padding: 4px 10px; font-size: 14px; }
-#status-filters [aria-pressed="true"], .tag-filters [aria-pressed="true"] { background: var(--accent); color: white; border-color: var(--accent); }
-#generated { overflow-wrap: anywhere; min-width: 0; }
-#snapshot-age { color: #8a5a00; }
-label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px; }
-input, select { width: 100%; padding: 10px; min-height: 44px; }
-.list-caption { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; }
-#list-message:empty { display: none; }
-#list-message { margin: 8px 0; }
-.paper-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 12px; max-width: 1132px; margin: 0 auto; padding: 12px 16px 24px; }
-.paper-row { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: center; gap: 10px; width: 100%; min-width: 0; height: 96px; padding: 8px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; text-align: left; }
-.paper-figure { display: flex; align-items: center; justify-content: center; width: 88px; height: 66px; overflow: hidden; background: #edf0ef; color: #647774; font-size: 20px; }
-.paper-figure img { display: block; width: 88px; height: 66px; object-fit: contain; }
-.paper-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
-.paper-heading { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.paper-title, .paper-title-en, .paper-authors, .paper-comment { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 18px; }
-.paper-title { flex: 1; font-size: 14px; line-height: 20px; font-weight: 700; }
-.paper-status { display: flex; gap: 4px; max-width: 60%; min-width: 0; font-size: 10px; line-height: 18px; white-space: nowrap; }
-.paper-status > span { overflow: hidden; text-overflow: ellipsis; }
-.paper-status .stars { letter-spacing: 0; }
-@container (min-width: 700px) {
-  .paper-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.list-message { padding: 0 32px 8px; white-space: pre-line; overflow-wrap: anywhere; }
+.list-message:empty, .footnote:empty { display: none; }
+#generated { padding-top: 8px; }
+
+/* 論文の行: 左に Figure の絵（大きさは決まっている）、和題・英題・★と著者・コメント */
+.paper-list > .cell, .feed-rows > .cell { min-height: 82px; }
+.list.with-thumb.paper-list > .cell + .cell::before, .list.with-thumb.feed-rows > .cell + .cell::before { left: 116px; }
+.list.with-thumb.feed-rows > .cell.feed-waiting-toggle::before { left: 16px; }
+.paper-figure { width: 88px; height: 66px; font-size: 20px; }
+.paper-figure img { width: 88px; height: 66px; object-fit: contain; background: var(--page); }
+.paper-text { display: flex; flex-direction: column; }
+.paper-heading { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.paper-heading .t1 { flex: 1 1 auto; min-width: 0; }
+.paper-status { display: flex; gap: 4px; flex: none; }
+.badge.no-pdf { --k: var(--orange); }
+.badge.has-translation { --k: var(--gray); }
+.stars { color: var(--orange); letter-spacing: 0; margin-right: 6px; }
+.read-state { margin-right: 6px; }
+.paper-comment small { color: var(--blue); font-size: 11px; margin-right: 5px; }
+.empty-row { justify-content: center; color: var(--label2); min-height: 82px; }
+.paper-figure.skel { height: 66px; }
+.skel-row .texts { display: flex; flex-direction: column; }
+
+/* 今日の論文と PDF 待ち */
+.feed-list { min-width: 0; }
+.feed-list span.texts, .feed-list .texts > span.t1, .feed-list .texts > span.t2:not(.clamp2) { display: block; }
+.feed-rows .clamp2 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.35; }
+.feed-label { font-size: 15px; }
+.feed-waiting-toggle { min-height: var(--row) !important; }
+.feed-waiting-toggle .chev { transition: transform .2s; }
+.feed-waiting-toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.feed-waiting small { margin-left: 4px; }
+.feed-more { color: var(--blue); }
+
+/* 上下の幅が狭い横長では、大きい題をたたんで帯の題にする（iOS と同じ） */
+@media (orientation: landscape) and (max-height: 500px) {
+  .page .large { display: none; }
+  .compact-title { display: block; position: absolute; left: 50%; transform: translateX(-50%); }
 }
-.stars { color: #8d651a; letter-spacing: 1px; }
-.no-pdf { color: #8a4530; }
-.reader-toolbar h1 { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
-.reader-toolbar button { white-space: nowrap; flex-shrink: 0; }
-.reader-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, var(--pdf-width)) 12px minmax(0, 1fr); overflow: hidden; position: relative; }
-.pdf-panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: #dfe4e4; overflow: hidden; }
-.pdf-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 4px; background: #edf1f0; padding: 3px 8px; font-size: 13px; flex-shrink: 0; }
-.pdf-toolbar > div { display: flex; align-items: center; gap: 6px; }
-.pdf-toolbar button { padding: 2px 8px; min-height: 34px; }
-#pdf-language { display: flex; gap: 4px; padding: 3px 8px; background: #edf1f0; flex-shrink: 0; }
-#pdf-language button { min-height: 36px; padding: 3px 12px; font-size: 14px; }
-#pdf-language [aria-pressed="true"] { background: var(--accent); color: white; border-color: var(--accent); }
-#translation-message { margin: 0; padding: 6px 12px; font-size: 13px; background: #fff5d9; flex-shrink: 0; }
-#pdf-status { padding: 8px 12px; margin: 0; font-size: 13px; background: #fff5d9; max-height: 35%; overflow-y: auto; flex-shrink: 0; }
+
+/* ---- 始めの画面 ---- */
+.empty { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.empty b { margin-bottom: 0; }
+.empty .pill-btn { margin-top: 12px; }
+.start-demo { display: inline-flex; align-items: center; text-decoration: none; }
+
+/* ---- 設定の画面 ---- */
+.settings-nav { display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; }
+.settings-nav > :first-child { justify-self: start; }
+.back-btn { display: inline-flex; align-items: center; gap: 2px; padding: 0 8px 0 0; }
+.back-btn svg { width: 24px; height: 24px; stroke-width: 2.4; flex: none; }
+.connection-state { font-size: 15px; line-height: 1.4; padding-top: 12px; padding-bottom: 12px; overflow-wrap: anywhere; }
+.key-controls .field-label { width: 5em; }
+#reading-error { white-space: pre-line; overflow-wrap: anywhere; }
+
+/* ---- 読む画面: 上の帯は 1 行（横長）。PDF と訳文をいちばん広く ---- */
+.reader-top { flex: none; border-bottom: .5px solid var(--sep); }
+.reader-nav { gap: 4px; padding: 0 4px 0 8px; }
+.reader-title { flex: 1 1 0; min-width: 0; font-size: 15px; }
+.reader-tools { display: flex; align-items: center; gap: 4px; flex: none; }
+.pdf-language { margin: 0; width: 104px; }
+.pdf-language .seg-item { min-height: 40px; }
+.page-counter { min-width: 4.6em; text-align: center; font-size: 13px; color: var(--label2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.zoom { display: flex; align-items: center; }
+.zoom .icon-btn svg { width: 20px; height: 20px; }
+#zoom-label { min-width: 3.2em; text-align: center; font-size: 13px; color: var(--label2); font-variant-numeric: tabular-nums; }
+#read-toggle { flex: none; }
+#sheet-toggle, #sheet-close, .info-grab { display: none; }
+
+.reader-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, var(--pdf-width)) 12px minmax(0, 1fr); overflow: hidden; position: relative; padding: 0; }
+.pdf-panel { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--fill); overflow: hidden; }
+.pdf-notes { position: absolute; top: 8px; left: 8px; right: 8px; z-index: 4; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
+.pdf-note { max-width: 100%; max-height: 35vh; overflow-y: auto; padding: 6px 12px; border-radius: 14px; background: var(--cell); border: .5px solid var(--sep); color: var(--label2); font-size: 13px; line-height: 1.4; text-align: center; pointer-events: auto; overflow-wrap: anywhere; }
 .pdf-scroll { position: relative; overflow: auto; flex: 1; min-height: 0; overscroll-behavior: contain; touch-action: pan-x pan-y; -webkit-overflow-scrolling: touch; overflow-anchor: none; }
 .pdf-pages { position: relative; min-width: 100%; }
-.pdf-page { position: absolute; background: white; box-shadow: 0 1px 5px #263d3e26; overflow: hidden; }
+.pdf-page { position: absolute; background: var(--page); box-shadow: 0 0 0 .5px var(--sep); overflow: hidden; }
 .pdf-page canvas { display: block; width: 100%; height: 100%; }
-.splitter { touch-action: none; cursor: col-resize; background: #d2dcda; position: relative; }
-.splitter::after { content: ''; position: absolute; width: 3px; height: 36px; border-radius: 2px; background: #839c98; top: calc(50% - 18px); left: 4px; }
-.info-panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: #fff; }
-.info-toolbar { display: flex; align-items: center; justify-content: space-between; padding: 4px 10px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
-.tabs { display: flex; gap: 4px; }
-.tabs button { border: 0; border-radius: 5px; font-size: 14px; }
-.tabs [aria-selected="true"] { color: var(--accent); background: #e6efed; font-weight: 700; }
-.info-content { overflow: auto; overscroll-behavior: contain; flex: 1; padding: 18px; line-height: 1.8; overflow-wrap: anywhere; }
-.info-content h2 { font-size: 14px; margin: 0 0 8px; color: var(--accent); }
-.summary-section { margin-bottom: 26px; }
-.summary-section p { white-space: pre-wrap; font-size: 13px; }
+/* PDF を読む間は、出てくるページと同じ形の枠で待たせる */
+.pdf-panel.loading .pdf-scroll::before { content: ""; position: absolute; top: 8px; left: 8px; right: 8px; aspect-ratio: 612 / 792; border-radius: 2px; background: var(--cell); animation: skel-pulse 1.4s ease-in-out infinite; }
+
+/* PDF がまだない今日の論文: PDF の場所に操作を出す */
+.feed-actions { position: absolute; inset: 0; z-index: 3; overflow-y: auto; background: var(--bg); padding: 28px 0 calc(env(safe-area-inset-bottom) + 24px); }
+.feed-actions-title { font-size: 20px; font-weight: 600; text-align: center; padding: 0 16px 16px; }
+.feed-actions .footnote { padding-top: 8px; }
+.external::after { content: "↗"; margin-left: auto; color: var(--label3); }
+.feed-copy { margin: 4px 20px 0; }
+
+.splitter { touch-action: none; cursor: col-resize; background: var(--bg); position: relative; border-left: .5px solid var(--sep); }
+.splitter::after { content: ''; position: absolute; width: 4px; height: 36px; border-radius: 2px; background: var(--label3); top: calc(50% - 18px); left: 3.5px; }
+
+.info-panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg); }
+.info-toolbar { display: flex; align-items: center; gap: 4px; padding: 6px 8px 4px; flex: none; }
+.info-seg { flex: 1; margin: 0; min-width: 0; }
+.info-content { overflow: auto; overscroll-behavior: contain; flex: 1; padding: 14px 20px calc(env(safe-area-inset-bottom) + 28px); overflow-wrap: anywhere; }
+/* 読む本文は 17px 以上 */
+.summary-section + .summary-section { margin-top: 24px; }
+.summary-section h2 { font-size: 13px; font-weight: 600; color: var(--label2); margin-bottom: 6px; }
+.summary-section p, .info-content > p { font-size: 17px; line-height: 1.6; white-space: pre-wrap; }
 dl { margin: 0; }
-dt { font-size: 11px; color: #586b6d; margin-top: 14px; }
+dt { font-size: 13px; color: var(--label2); margin-top: 16px; }
 dt:first-child { margin-top: 0; }
-dd { margin: 2px 0 0; font-size: 13px; white-space: pre-wrap; }
-pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; padding: 12px; background: #f2f5f4; border-radius: 6px; }
-.copy-message { margin-left: 8px; font-size: 13px; }
-#sheet-toggle, #sheet-close { display: none; }
-.settings-content { width: 100%; max-width: 700px; padding: 20px; overflow: auto; margin: 0 auto; line-height: 1.65; }
-.settings-content section, .settings-content form { margin-bottom: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--border); }
-.settings-content h2 { font-size: 16px; }
-.settings-content label { margin-top: 14px; }
-.settings-content p { margin-top: 8px; overflow-wrap: anywhere; }
-.button-row { display: flex; flex-wrap: wrap; gap: 8px; }
+dd { margin: 2px 0 0; font-size: 17px; line-height: 1.45; white-space: pre-wrap; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, Menlo, monospace; font-size: 12px; line-height: 1.5; padding: 12px; margin-top: 4px; background: var(--fill); border-radius: 8px; }
+.copy-btn { padding: 0; }
+.copy-message { margin-left: 8px; font-size: 13px; color: var(--label2); }
+.comment-content { display: flex; flex-direction: column; gap: 8px; }
+.comment-editor { flex: 1; min-height: 160px; width: 100%; border: 0; border-radius: var(--radius-list); background: var(--cell); padding: 12px 16px; font-size: 17px; line-height: 1.5; resize: none; outline: none; }
+.comment-bar { display: flex; align-items: center; gap: 12px; flex: none; }
+.comment-count { flex: 1; min-width: 0; font-size: 13px; color: var(--label2); }
+
+/* 縦長: PDF を全体に、情報は下から出るシート（ui.js の openSheet と同じ見た目と動き。PDF は上で触れるよう背景は暗くしない） */
 @media (orientation: portrait) {
+  .reader-nav { flex-wrap: wrap; }
+  .reader-tools { order: 9; flex: 1 0 100%; justify-content: space-between; padding: 0 4px 4px 0; }
   .reader-layout { display: block; }
   .pdf-panel { height: 100%; width: 100%; }
   .splitter { display: none; }
-  .info-panel { position: absolute; bottom: 0; left: 0; right: 0; height: 66%; z-index: 2; border-radius: 16px 16px 0 0; border-top: 1px solid var(--border); box-shadow: 0 -8px 30px #183c3c30; visibility: hidden; }
-  .reader-layout.sheet-open .info-panel { visibility: visible; }
-  #sheet-toggle, #sheet-close { display: block; }
-  #sheet-close { font-size: 13px; min-height: 36px; }
-  .info-toolbar { padding-top: 8px; border-radius: 16px 16px 0 0; }
-  .toolbar { gap: 6px; }
-  .toolbar h1 { font-size: 17px; }
-  .reader-toolbar h1 { font-size: 13px; }
-  .reader-toolbar button { font-size: 13px; padding: 7px 8px; }
-  .toolbar-actions { gap: 5px; }
-  .toolbar-actions button { padding: 7px 9px; font-size: 14px; }
-}
-@media (orientation: landscape) and (max-height: 500px) {
-  .list-tools > label { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .list-caption { margin-top: 4px; line-height: 1.3; }
-  .paper-list { padding-top: 6px; }
+  #sheet-toggle, #sheet-close { display: grid; }
+  .info-grab { display: block; }
+  .info-panel { position: absolute; left: 0; right: 0; bottom: 0; height: 62%; z-index: 10; border-radius: var(--radius-sheet) var(--radius-sheet) 0 0; box-shadow: 0 -.5px 0 var(--sep), 0 -8px 24px var(--fill); transform: translateY(100%); visibility: hidden; transition: transform .3s cubic-bezier(.2,.8,.2,1), visibility 0s linear .3s; }
+  .reader-layout.sheet-open .info-panel { transform: none; visibility: visible; transition: transform .3s cubic-bezier(.2,.8,.2,1); }
+  .info-toolbar { touch-action: none; }
 }
 
-.library-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; container-type: inline-size; }
-.feed-list { max-width: 1132px; width: 100%; margin: 0 auto; padding: 16px 16px 0; overflow-wrap: anywhere; }
-.feed-list > h2 { font-size: 16px; margin: 0 0 8px; }
-.feed-card, .feed-waiting { border: 1px solid var(--border); border-radius: 8px; background: white; padding: 14px; margin-bottom: 12px; min-width: 0; }
-.feed-list h3 { font-size: 15px; line-height: 1.6; margin: 0 0 6px; }
-.feed-list h4 { font-size: 13px; margin: 12px 0 4px; }
-.feed-list p, .feed-list summary, .feed-list a { font-size: 13px; line-height: 1.7; }
-.feed-list p { white-space: pre-wrap; margin-bottom: 8px; }
-.feed-list summary { cursor: pointer; min-height: 44px; padding: 10px 0; }
-.feed-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; min-width: 0; }
-.feed-actions button, .feed-actions a { font-size: 14px; min-height: 44px; max-width: 100%; }
-.feed-actions a { display: inline-flex; align-items: center; padding: 7px 12px; border: 1px solid var(--border); border-radius: 8px; }
-.feed-waiting { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
-.feed-waiting > div:first-child { flex: 1 1 200px; min-width: 0; }
-.feed-waiting .feed-actions { margin-top: 0; }
-.feed-message { flex-basis: 100%; margin-top: 8px; }
-.feed-days { margin: 8px 0 16px; }
-
-.sort-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; min-width: 0; }
-.sort-row label { margin: 0; flex-shrink: 0; }
-.sort-row select { width: auto; max-width: 100%; min-width: 0; flex: 1; }
-.paper-comment { color: var(--accent); }
-.paper-comment small { font-size: 10px; margin-right: 5px; }
-#comment-editor { display: block; width: 100%; max-width: 100%; min-width: 0; padding: 10px; line-height: 1.6; resize: vertical; }
-.tabs { min-width: 0; flex-wrap: wrap; }
-
+/* ---- マーカー（PDF の上に浮く。色の 3 つは読みやすさのため今の色のまま） ---- */
 /* pdf.js の透明な文字の層（試作と同じ重ね方）。 */
 .textLayer { position: absolute; text-align: initial; inset: 0; overflow: clip; opacity: 1; line-height: 1; -webkit-text-size-adjust: none; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; z-index: 1; user-select: text; -webkit-user-select: text;
   --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
 .textLayer span, .textLayer br { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
 .textLayer span.markedContent { top: 0; height: 0; }
-.textLayer ::selection { background: rgba(0, 90, 255, .25); }
+.textLayer ::selection { background: color-mix(in srgb, var(--blue) 25%, transparent); }
 .marker-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
 .marker-yellow { background: #ffe14d; }
 .marker-blue { background: #7fc4ff; }
 .marker-red { background: #ff8f8f; }
 .marker-rect { position: absolute; opacity: .42; mix-blend-mode: multiply; border: 0; border-radius: 2px; padding: 0; min-height: 0; pointer-events: none; user-select: none; -webkit-user-select: none; }
 .marker-rect:focus-visible { opacity: .8; }
-.marker-dot { position: absolute; right: -3px; top: -9px; font-size: 12px; color: #102c37; }
-.marker-popup { position: fixed; z-index: 20; width: max-content; max-width: calc(100vw - 16px); padding: 8px; background: white; border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 3px 16px #20343740; font-size: 14px; }
-.marker-actions { display: flex; gap: 6px; margin-top: 4px; }
-.marker-actions button { min-width: 44px; min-height: 44px; }
-#marker-message { max-width: 230px; margin: 4px 0 0; }
+.marker-dot { position: absolute; right: -3px; top: -9px; font-size: 12px; color: var(--blue); }
+.marker-popup { position: fixed; z-index: 20; width: max-content; max-width: calc(100vw - 16px); padding: 4px; background: var(--alert); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: .5px solid var(--sep); border-radius: var(--radius-alert); font-size: 15px; }
+.marker-actions { display: flex; align-items: center; gap: 2px; }
+/* 色は丸で見せ、押せる大きさは 44px */
+.marker-swatch { width: 44px; height: 44px; padding: 8px; border-radius: 50%; background-clip: content-box; font-size: 0; flex: none; }
+.marker-swatch.on { box-shadow: inset 0 0 0 2px var(--blue); }
+#marker-message { max-width: 230px; margin: 2px 8px 4px; font-size: 13px; color: var(--label2); }
 #marker-message:empty { display: none; }
-#marker-editor { width: 280px; max-height: calc(100dvh - 16px); overflow: auto; }
-#marker-note { width: 100%; resize: vertical; }
-#marker-color { padding: 4px; }
+#marker-editor { width: 300px; max-height: calc(100dvh - 16px); overflow: auto; padding: 10px 10px 0; }
+.marker-note { display: block; width: 100%; min-height: 76px; border: 0; border-radius: 8px; background: var(--fill); padding: 8px 10px; font-size: 16px; line-height: 1.4; resize: vertical; outline: none; }
+.marker-edit-row { display: flex; justify-content: center; margin-top: 4px; }
+.marker-edit-buttons { display: flex; justify-content: space-between; margin: 4px -10px 0; padding: 0 2px; border-top: .5px solid var(--sep); }
 
 .hiddenCanvasElement { position: absolute; top: 0; left: 0; width: 0; height: 0; visibility: hidden; pointer-events: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .info-panel, .feed-waiting-toggle .chev { transition: none !important; }
+  .pdf-panel.loading .pdf-scroll::before { animation: none; }
+}

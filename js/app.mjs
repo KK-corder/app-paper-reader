@@ -5,7 +5,7 @@ import { Drive, KEY_MESSAGE } from './drive.mjs';
 import { createReading } from './reading.mjs';
 import { createComments, COMMENT_LIMIT, commentLength } from './comments.mjs';
 import { createFeed, demoFeedDates, feedPaper, japanDay, manualUploadMessage, validatePdf } from './feed.mjs';
-import { renderFeed } from './feed-view.mjs';
+import { renderFeed, renderFeedActions } from './feed-view.mjs';
 import { createFigureLoader, observeFigures } from './figures.mjs';
 import { createMarkers } from './markers.mjs';
 import { createMarkerView } from './marker-view.mjs';
@@ -20,29 +20,54 @@ export function element(document, tag, text, className) {
 
 export function renderPaperRow(document, paper, noPdf, hasTranslation = false) {
   const el = (tag, text, cls) => element(document, tag, text, cls);
-  const row = el('button', undefined, 'paper-row');
+  const row = el('button', undefined, 'cell paper-row');
+  row.type = 'button';
   row.setAttribute('data-paper-id', paper.id);
-  const frame = el('span', undefined, 'paper-figure');
+  const frame = el('span', undefined, 'thumb paper-figure');
   frame.setAttribute('aria-hidden', 'true');
   frame.append(el('span', [...paper.title_jp.trim()][0] || '図なし'));
-  const text = el('span', undefined, 'paper-text');
+  const text = el('span', undefined, 'texts paper-text');
   const heading = el('span', undefined, 'paper-heading');
-  heading.append(el('span', paper.title_jp || paper.title || '—', 'paper-title'));
+  heading.append(el('span', paper.title_jp || paper.title || '—', 't1 paper-title'));
+  // 札は対応が要る・選ぶ手がかりになる例外だけ（PDF なし・訳あり）。未読は札にしない。
   const status = el('span', undefined, 'paper-status');
-  status.append(el('span', paper.importance || '—', 'stars'), el('span', paper.read_status || '—'));
-  if (noPdf) status.append(el('span', 'PDF なし', 'no-pdf'));
-  if (hasTranslation) status.append(el('span', '訳あり'));
-  heading.append(status);
+  if (noPdf) status.append(el('span', 'PDF なし', 'badge no-pdf'));
+  if (hasTranslation) status.append(el('span', '訳あり', 'badge has-translation'));
+  if (status.children.length) heading.append(status);
   text.append(heading);
-  if (paper.title_jp && paper.title) text.append(el('span', paper.title, 'muted paper-title-en'));
-  if (paper.authors) text.append(el('span', paper.authors, 'muted paper-authors'));
+  if (paper.title_jp && paper.title) text.append(el('span', paper.title, 't2 paper-title-en'));
+  const meta = el('span', undefined, 't2 paper-authors');
+  if (paper.importance) meta.append(el('span', paper.importance, 'stars'));
+  if (paper.read_status && paper.read_status !== '未読') meta.append(el('span', paper.read_status, 'read-state'));
+  if (paper.authors) meta.append(el('span', paper.authors));
+  if (meta.children.length) text.append(meta);
   if (paper.comment) {
-    const comment = el('span', undefined, 'paper-comment');
+    const comment = el('span', undefined, 't2 paper-comment');
     comment.append(el('small', 'コメント'), el('span', paper.comment));
     text.append(comment);
   }
-  row.append(frame, text);
+  const chev = el('span', '›', 'chev');
+  chev.setAttribute('aria-hidden', 'true');
+  row.append(frame, text, chev);
   return { row, frame };
+}
+
+// 読み込み中の仮の行（出てくる行と同じ形）
+export function skeletonRows(document, count, cls = 'paper-row') {
+  return Array.from({ length: count }, () => {
+    const row = element(document, 'div', undefined, `cell ${cls} skel-row`);
+    row.setAttribute('aria-hidden', 'true');
+    const text = element(document, 'span', undefined, 'texts');
+    text.append(element(document, 'span', undefined, 'skel t1'), element(document, 'span', undefined, 'skel t2'));
+    row.append(element(document, 'span', undefined, 'thumb paper-figure skel'), text);
+    return row;
+  });
+}
+
+export function shortTime(value) {
+  const date = new Date(value);
+  if (!value || !Number.isFinite(date.getTime())) return value || '—';
+  return `${date.getMonth() + 1}/${date.getDate()} ${date.getHours()}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
 export function renderInformation(document, paper, summary, details, clipboard) {
@@ -74,7 +99,8 @@ export function renderInformation(document, paper, summary, details, clipboard) 
   dl.append(el('dt', 'BibTeX'));
   const bibtex = el('dd');
   bibtex.append(el('pre', paper.bibtex || '—'));
-  const copy = el('button', 'BibTeX をコピー');
+  const copy = el('button', 'BibTeX をコピー', 'link-btn copy-btn');
+  copy.type = 'button';
   copy.disabled = !paper.bibtex;
   const message = el('span', '', 'copy-message');
   message.setAttribute('role', 'status');
@@ -102,15 +128,28 @@ export function takeKey(location, history, store) {
 }
 
 export function snapshotLabel(at) {
-  const date = new Date(at);
-  return `${date.getMonth() + 1}/${date.getDate()} ${date.getHours()}:${String(date.getMinutes()).padStart(2, '0')} の内容`;
+  return `${shortTime(at)} の内容`;
 }
 
 export async function startApp({ window, document, fetcher = fetch, Viewer = PdfViewer, scriptUrl = APPS_SCRIPT_URL }) {
   const $ = id => document.getElementById(id);
   const el = (tag, text, cls) => element(document, tag, text, cls);
   const demo = new URLSearchParams(window.location.search).get('demo') === '1';
-  const notify = message => { $('notice').textContent = message; $('notice').hidden = !message; };
+  // 知らせは画面の下に数秒だけ出す（ui.js の toast と同じ動き）。残す必要がある状態は上の帯（banner）
+  let toastTimer;
+  const notify = message => {
+    $('notice').textContent = message;
+    $('notice').classList.toggle('show', !!message);
+    clearTimeout(toastTimer);
+    if (!message) return;
+    toastTimer = setTimeout(() => $('notice').classList.toggle('show', false), Math.min(9000, 2800 + message.length * 60));
+    toastTimer?.unref?.();
+  };
+  const keyBanner = visible => { $('key-banner').hidden = !visible; bannerUI(); };
+  function bannerUI() {
+    const failing = [readingError, feedError, commentError, markerError].some(Boolean);
+    $('sync-banner').hidden = demo || !failing || !$('key-banner').hidden;
+  }
   let storage;
   try { storage = window.localStorage; } catch { storage = { getItem: () => null, setItem: () => { throw new Error(); } }; }
   const store = createStore(storage, notify);
@@ -132,6 +171,9 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
   let markerView;
   let uploading = false;
   let waitingExpanded = false;
+  let waitingOpen = false;
+  let filtersOpen = false;
+  let activeFeedKey = null;
   let listScrollTop = 0;
   const feedMessages = new Map();
   const demoPdfs = new Map();
@@ -147,12 +189,14 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     if (name === 'reader') viewer.schedule();
     if (name === 'list') $('library-scroll').scrollTop = listScrollTop;
     else figures.disconnect();
+    drawFeedActions();
   }
+  const pdfLoading = on => $('pdf-panel').classList.toggle('loading', on);
   function startUI(message) { $('start-message').textContent = message; }
   // 合言葉がない・違うと言われた。控え・表示中の論文はそのまま残す
   function keyProblem() {
     if (demo) return;
-    $('key-banner').hidden = false;
+    keyBanner(true);
     if (view === 'settings') settingsUI();
   }
   const drive = new Drive(store, { url: scriptUrl, onBadKey: keyProblem, fetcher });
@@ -172,7 +216,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
       readingError = message;
       readingUI();
       if (message) notify(message);
-      if (error?.status === 401) $('key-banner').hidden = false;
+      if (error?.status === 401) keyBanner(true);
     },
   });
 
@@ -183,7 +227,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
       feedError = message;
       readingUI();
       if (message) notify(message);
-      if (error?.status === 401) $('key-banner').hidden = false;
+      if (error?.status === 401) keyBanner(true);
     },
   });
   const comments = createComments(store, drive, { demo,
@@ -193,7 +237,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
       commentError = message;
       readingUI();
       if (message) notify(message);
-      if (error?.status === 401) $('key-banner').hidden = false;
+      if (error?.status === 401) keyBanner(true);
     },
   });
   const markers = createMarkers(store, drive, { demo,
@@ -211,9 +255,30 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
 
   function drawFeed() {
     renderFeed(document, $('feed-list'), (library.feed || []).map(item => feed.item(item, library.generated)), {
-      today: japanDay(), days: feed.days(), onOpen: openFeed, onUpload: uploadFeed,
+      today: japanDay(), days: feed.days(), onOpen: openFeed,
+      onRow: (row, frame, item) => {
+        const figure = library.papers.find(paper => paper.id === item.notion_id)?.figure;
+        if (view === 'list' && figure) figures.observe(row, frame, figure);
+      },
+      waitingOpen, onToggleOpen: () => { waitingOpen = !waitingOpen; waitingExpanded = false; drawFeed(); },
       waitingExpanded, onToggleWaiting: () => { waitingExpanded = !waitingExpanded; drawFeed(); },
-      onSkip: (item, action) => { if (!uploading && feed.record(item.key, action)) return feed.flush(); },
+    });
+    drawFeedActions();
+  }
+  function activeFeedItem() {
+    const source = activeFeedKey && (library.feed || []).find(row => row.key === activeFeedKey);
+    return source ? feed.item(source, library.generated) : null;
+  }
+  // PDF がまだない今日の論文は、PDF の場所に「取ってくる・入れる・見送る」を出す
+  function drawFeedActions() {
+    const item = view === 'reader' && activePaper && !activePaper.pdf ? activeFeedItem() : null;
+    const show = !!item && !item.pdf;
+    $('feed-actions').hidden = !show;
+    if (!show) { $('feed-actions').replaceChildren(); return; }
+    $('pdf-status').hidden = true;
+    renderFeedActions(document, $('feed-actions'), item, {
+      onUpload: uploadFeed,
+      onSkip: (target, action) => { if (!uploading && feed.record(target.key, action)) return feed.flush(); },
       clipboard: window.navigator.clipboard, messages: feedMessages, busy: uploading,
     });
   }
@@ -222,7 +287,14 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     const current = feed.item(source, library.generated);
     const registered = library.papers.find(paper => paper.id === current.notion_id);
     if (registered && current.pdf?.drive_id && current.pdf.drive_id !== registered.pdf?.drive_id) pdfAvailability.delete(registered.id);
-    return openPaper(registered ? { ...registered, pdf: current.pdf || registered.pdf } : feedPaper(current));
+    return openPaper(registered ? withFeedSummary(registered, current, current.pdf || registered.pdf) : feedPaper(current), current.key);
+  }
+  // 一覧にある論文を今日の行から開くときも、今日の論文の「これは何の論文か」「あなたにとっての意味」「アブストラクト」を見せる
+  // （行にはもう出していないので、開いた先から消さないため。一覧の要約と同じ見出しは重ねない）
+  function withFeedSummary(registered, item, pdf) {
+    const have = new Set(registered.summary.map(section => section.heading));
+    const extra = feedPaper(item).summary.filter(section => !have.has(section.heading));
+    return { ...registered, pdf, summary: [...extra, ...registered.summary] };
   }
   async function uploadFeed(item, file) {
     if (uploading) return;
@@ -254,16 +326,17 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
       feedMessages.delete(item.key);
       const recorded = feed.record(item.key, 'pdf', uploaded);
       const registered = library.papers.find(paper => paper.id === item.notion_id);
-      const paper = registered ? { ...registered, pdf: uploaded } : feedPaper({ ...item, pdf: uploaded });
+      const paper = registered ? withFeedSummary(registered, item, uploaded) : feedPaper({ ...item, pdf: uploaded });
       pdfAvailability.delete(paper.id);
       const sending = recorded ? feed.flush() : Promise.resolve();
-      await openPaper(paper);
+      await openPaper(paper, item.key);
       await sending;
     }
     drawFeed();
   }
 
   function readingUI() {
+    bannerUI();
     const count = reading.pendingCount() + feed.pendingCount() + comments.pendingCount();
     $('reading-pending').textContent = count ? `未送信の記録: ${count} 件` : '';
     $('marker-pending').textContent = markers.pendingCount() ? `未送信のマーカー: ${markers.pendingCount()} 件` : '';
@@ -290,10 +363,11 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
       $('pdf-status').hidden = false;
       $('pdf-status').textContent = progress.retry ? '分割読み込みができないため、PDF 全体を読み直しています…' : `PDF を読み込み中… ${progress.total ? `${Math.min(100, Math.round(progress.loaded / progress.total * 100))}%` : progress.loaded ? `${(progress.loaded / 1048576).toFixed(1)} MB` : ''}`;
     },
-    onReady: () => { $('pdf-status').hidden = true; },
+    onReady: () => { $('pdf-status').hidden = true; pdfLoading(false); },
     onLayout: () => markerView?.draw(),
     onError: error => {
       if (activeSide === 'translation') return translationFailed();
+      pdfLoading(false);
       if (error.status === 401) keyProblem();
       if (error.status === 404 && activePaper) { pdfAvailability.set(activePaper.id, null); drawList(); }
       $('pdf-status').textContent = error.status === 404 ? 'PDF なし（見つかりません）' : errorMessage(error);
@@ -302,12 +376,13 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     fetcher,
   });
 
-  markerView = createMarkerView({ document, window, viewer, markers, scroller: $('pdf-scroll') });
+  markerView = createMarkerView({ document, window, viewer, markers, scroller: $('pdf-scroll'), onEditorOpen: () => setSheet(false) });
 
   const statusButtons = new Map();
   const tagButtons = new Map();
   for (const [status, label] of [['all', 'すべて'], ['unread', '未読'], ['read', '読了']]) {
-    const button = el('button', label);
+    const button = el('button', label, 'seg-item');
+    button.type = 'button';
     button.addEventListener('click', () => {
       store.state.filters.status = status;
       store.save();
@@ -326,7 +401,8 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     tagButtons.clear();
     $('tag-filters').replaceChildren();
     for (const { tag, count } of counts) {
-      const button = el('button', tag + ' ' + count);
+      const button = el('button', tag + ' ' + count, 'chip small');
+      button.type = 'button';
       button.addEventListener('click', () => {
         const tags = store.state.filters.tags;
         store.state.filters.tags = tags.includes(tag) ? tags.filter(value => value !== tag) : [...tags, tag];
@@ -343,15 +419,19 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     figures.disconnect();
     drawFeed();
     const filters = store.state.filters;
-    for (const [status, button] of statusButtons) button.setAttribute('aria-pressed', String(filters.status === status));
-    for (const [tag, button] of tagButtons) button.setAttribute('aria-pressed', String(filters.tags.includes(tag)));
+    for (const [status, button] of statusButtons) { button.setAttribute('aria-pressed', String(filters.status === status)); button.classList.toggle('on', filters.status === status); }
+    for (const [tag, button] of tagButtons) { button.setAttribute('aria-pressed', String(filters.tags.includes(tag))); button.classList.toggle('on', filters.tags.includes(tag)); }
+    $('more-filters').textContent = filters.tags.length ? `タグ ${filters.tags.length}・並び` : 'タグ・並び';
+    $('more-filters').setAttribute('aria-expanded', String(filtersOpen));
+    $('filter-more').hidden = !filtersOpen;
     $('clear-filters').hidden = !($('filter').value.trim() || filters.status !== 'all' || filters.tags.length);
     $('sort').value = store.state.sort;
     const papers = selectPapers(library.papers.map(paper => comments.paper(reading.paper(paper, library.generated), library.generated)), $('filter').value, filters, store.state.sort);
     $('paper-list').replaceChildren();
+    $('paper-list').classList.toggle('loading', false);
     $('count').textContent = `${papers.length} 本 / ${library.papers.length} 本`;
-    $('generated').textContent = library.generated ? `書き出し: ${library.generated}` : '書き出し日時: —';
-    if (!papers.length) $('paper-list').append(el('p', '該当する論文はありません。', 'muted'));
+    $('generated').textContent = library.generated ? `書き出し ${shortTime(library.generated)}` : '';
+    if (!papers.length) $('paper-list').append(el('p', '該当する論文はありません。', 'cell empty-row'));
     for (const paper of papers) {
       const { row, frame } = renderPaperRow(document, paper, !paper.pdf || pdfAvailability.get(paper.id) === null, translationAvailability.get(paper.id));
       row.addEventListener('click', () => openPaper(library.papers.find(item => item.id === paper.id)));
@@ -401,7 +481,15 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     if (snapshot) {
       try { applyLibrary(snapshot.library, snapshot.feedLog, snapshot.at); } catch { library = { papers: [], feed: [], generated: '' }; }
     }
-    $('list-message').textContent = library.papers.length ? '新しい内容を確認中…' : '一覧を読み込み中…';
+    $('list-message').textContent = library.papers.length ? '新しい内容を確認中…' : '';
+    if (!library.papers.length) {
+      $('feed-list').hidden = false;
+      const today = element(document, 'div', undefined, 'list with-thumb feed-rows loading');
+      today.append(...skeletonRows(document, 2, 'feed-today'));
+      $('feed-list').replaceChildren(element(document, 'h2', '今日', 'sec'), today);
+      $('paper-list').classList.toggle('loading', true);
+      $('paper-list').replaceChildren(...skeletonRows(document, 6));
+    }
     try {
       let data;
       let events = null;
@@ -423,10 +511,10 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
       if (signal.aborted) return;
       applyLibrary(data, events);
       if (!demo) {
-        $('key-banner').hidden = true;
+        keyBanner(false);
         store.saveSnapshot(data, events ?? store.state.snapshot?.feedLog ?? []);
       }
-      $('list-message').textContent = 'PDF の有無を確認中…';
+      $('list-message').textContent = '';
       // Bound requests while checking name-only PDFs in a library with many entries.
       let index = 0;
       const check = async () => {
@@ -442,6 +530,7 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
       if (!signal.aborted) {
         if (error.status === 401) keyProblem();
         $('list-message').textContent = errorMessage(error);
+        if ($('paper-list').classList.contains('loading')) drawList();
       }
     } finally { if (!signal.aborted) $('reload').disabled = false; }
   }
@@ -449,8 +538,8 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
   function setTab(tab) {
     if (tab === 'comment' && activePaper?.feedKey) return;
     for (const name of ['summary', 'details', 'comment']) {
-      $(`${name}-tab`).setAttribute('aria-selected', String(name === tab));
-      $(`${name}-tab`).tabIndex = name === tab ? 0 : -1;
+      $(`${name}-tab`).setAttribute('aria-pressed', String(name === tab));
+      $(`${name}-tab`).classList.toggle('on', name === tab);
       $(`${name}-content`).hidden = name !== tab;
     }
   }
@@ -461,9 +550,11 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
       || $('comment-editor').value === (comments.paper(activePaper, library.generated).comment || '');
   }
   function setSheet(open) {
+    // マーカーのメモの編集をシートの下に残さない
+    if (open) markerView?.closeEditor();
     $('reader-layout').classList.toggle('sheet-open', open);
     $('sheet-toggle').setAttribute('aria-expanded', String(open));
-    $('sheet-toggle').textContent = open ? '情報を閉じる' : '情報を開く';
+    $('sheet-toggle').setAttribute('aria-label', open ? '情報を閉じる' : '情報を開く');
   }
   function setWidth(value) {
     store.state.panelWidth = clamp(value, 25, 75);
@@ -471,8 +562,9 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     $('splitter').setAttribute('aria-valuenow', String(Math.round(store.state.panelWidth)));
   }
 
-  async function openPaper(paper) {
+  async function openPaper(paper, feedKey = paper.feedKey || null) {
     const request = ++epoch;
+    activeFeedKey = feedKey;
     pdfController?.abort();
     translationController?.abort();
     translationController = new AbortController();
@@ -488,7 +580,6 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     const preferredSide = store.side(pageKey(paper.id));
     $('comment-tab').hidden = !!paper.feedKey;
     $('comment-editor').value = paper.feedKey ? '' : comments.paper(paper, library.generated).comment || '';
-    $('comment-message').textContent = '';
     $('comment-content').scrollTop = 0;
     commentUI();
     viewer.close();
@@ -549,20 +640,24 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     markerView.setContext(library.papers.some(item => item.id === paper.id) ? { id: paper.id, side } : null);
     $('pdf-original').setAttribute('aria-pressed', String(side === 'original'));
     $('pdf-translation').setAttribute('aria-pressed', String(side === 'translation'));
+    $('pdf-original').classList.toggle('on', side === 'original');
+    $('pdf-translation').classList.toggle('on', side === 'translation');
     if (!keepMessage) $('translation-message').hidden = true;
     $('page-counter').textContent = '— / —';
     $('zoom-label').textContent = '100%';
     $('pdf-status').textContent = 'PDF を読み込み中…';
     $('pdf-status').hidden = false;
+    pdfLoading(true);
     try {
       const id = side === 'translation' ? translationSource : await resolvePdf(paper, signal);
       if (request !== epoch || signal.aborted) return;
-      if (!id) { $('pdf-status').textContent = 'PDF なし'; return; }
+      if (!id) { pdfLoading(false); $('pdf-status').textContent = 'PDF なし'; drawFeedActions(); return; }
       const source = demo ? { url: id } : (side === 'translation' ? translationDrive : drive).pdfSource(id);
       await viewer.open(source, page);
     } catch (error) {
       if (request === epoch && !signal.aborted) {
         if (side === 'translation') return translationFailed();
+        pdfLoading(false);
         $('pdf-status').textContent = errorMessage(error); $('pdf-status').hidden = false;
       }
     }
@@ -585,6 +680,8 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     openSettings();
     $('key-input').focus();
   });
+  $('sync-banner').addEventListener('click', openSettings);
+  $('more-filters').addEventListener('click', () => { filtersOpen = !filtersOpen; drawList(); });
   $('key-save').addEventListener('click', async () => {
     if (demo) return;
     const key = $('key-input').value.trim();
@@ -605,11 +702,11 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     store.save();
     drawList();
   });
-  $('comment-editor').addEventListener('input', () => { $('comment-message').textContent = ''; commentUI(); });
+  $('comment-editor').addEventListener('input', commentUI);
   $('comment-save').addEventListener('click', () => {
     if (!activePaper || activePaper.feedKey) return;
     if (comments.record(activePaper, $('comment-editor').value, library.generated)) {
-      $('comment-message').textContent = '端末に保存しました。';
+      notify('端末に保存しました');
       commentUI();
       return comments.flush();
     }
@@ -636,12 +733,41 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
     viewer.close();
     markerView.setContext(null);
     activePaper = null;
+    activeFeedKey = null;
+    pdfLoading(false);
     show('list'); drawList();
   });
   $('pdf-original').addEventListener('click', () => activeSide !== 'original' && openSide('original'));
   $('pdf-translation').addEventListener('click', () => activeSide !== 'translation' && openSide('translation'));
   $('sheet-toggle').addEventListener('click', () => setSheet(!$('reader-layout').classList.contains('sheet-open')));
   $('sheet-close').addEventListener('click', () => { setSheet(false); $('sheet-toggle').focus(); });
+  // 縦長のシートは、つまみか上の帯を下へ引くと閉じる（ui.js の openSheet と同じ決まり）
+  let sheetDrag = null;
+  for (const zone of [$('sheet-grab'), $('info-toolbar')]) {
+    zone.addEventListener('pointerdown', event => {
+      if (!$('reader-layout').classList.contains('sheet-open') || event.target?.closest?.('button')) return;
+      // 縦長で開いたまま横長に回すと sheet-open が残る。横長の情報の欄は引いても動かさない
+      if (window.matchMedia && !window.matchMedia('(orientation: portrait)').matches) return;
+      sheetDrag = { y: event.clientY, t: Date.now(), dy: 0, id: event.pointerId };
+      try { zone.setPointerCapture(event.pointerId); } catch { /* なくても動く */ }
+    });
+    zone.addEventListener('pointermove', event => {
+      if (!sheetDrag || event.pointerId !== sheetDrag.id) return;
+      sheetDrag.dy = Math.max(0, event.clientY - sheetDrag.y);
+      $('info-panel').style.transition = 'none';
+      $('info-panel').style.transform = `translateY(${sheetDrag.dy}px)`;
+    });
+    const end = event => {
+      if (!sheetDrag || event.pointerId !== sheetDrag.id) return;
+      const { dy, t } = sheetDrag;
+      sheetDrag = null;
+      $('info-panel').style.transition = '';
+      $('info-panel').style.transform = '';
+      if (dy > 110 || (dy > 30 && dy / Math.max(1, Date.now() - t) > 0.6)) setSheet(false);
+    };
+    zone.addEventListener('pointerup', end);
+    zone.addEventListener('pointercancel', end);
+  }
   for (const tab of ['summary', 'details', 'comment']) {
     $(`${tab}-tab`).addEventListener('click', () => setTab(tab));
     $(`${tab}-tab`).addEventListener('keydown', event => {
@@ -686,11 +812,11 @@ export async function startApp({ window, document, fetcher = fetch, Viewer = Pdf
   await loadList();
   await flushRecords();
   if ('serviceWorker' in window.navigator) window.navigator.serviceWorker.register('./sw.js').catch(() => notify('アプリの殻を保存できませんでした。通信がある状態で利用してください。'));
-  return { store, viewer, markers, markerView, openPaper, loadList, dispose() { markerView.dispose(); epoch++; figures.disconnect(); figureLoader.clear(); window.removeEventListener('online', online); for (const url of demoPdfs.values()) URL.revokeObjectURL(url); listingController?.abort(); pdfController?.abort(); translationController?.abort(); if (viewer.dispose) viewer.dispose(); else viewer.close(); } };
+  return { store, viewer, markers, markerView, openPaper, loadList, dispose() { clearTimeout(toastTimer); markerView.dispose(); epoch++; figures.disconnect(); figureLoader.clear(); window.removeEventListener('online', online); for (const url of demoPdfs.values()) URL.revokeObjectURL(url); listingController?.abort(); pdfController?.abort(); translationController?.abort(); if (viewer.dispose) viewer.dispose(); else viewer.close(); } };
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') startApp({ window, document }).catch(() => {
   const notice = document.getElementById('notice');
-  notice.hidden = false;
   notice.textContent = '起動できませんでした。ページを再読み込みしてください。';
+  notice.classList.add('show');
 });

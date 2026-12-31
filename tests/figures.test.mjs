@@ -115,13 +115,15 @@ test('rows prioritize Japanese titles, omit empty text lines, keep status/PDF hi
   const text = row.children[1];
   assert.equal(text.children[0].children[0].textContent, paper.title_jp);
   assert.equal(text.children[1].textContent, paper.title);
-  assert.equal(text.children[2].textContent, paper.authors);
+  assert.equal(text.children[2].textContent, `★★★★★既読${paper.authors}`);
   assert.equal(text.children[3].textContent, `コメント${paper.comment}`);
-  assert.match(text.children[0].textContent, /★★★★★既読PDF なし/);
+  assert.equal(text.children[0].children[1].textContent, 'PDF なし');
+  assert.equal(row.children[2].textContent, '›', 'the whole row opens; only a chevron on the right');
   for (const value of [paper.venue, String(paper.year), ...paper.tags]) assert.equal(row.textContent.includes(value), false);
-  const empty = renderPaperRow(document, { ...paper, title_jp: '', authors: '', comment: '' }, false);
+  const empty = renderPaperRow(document, { ...paper, title_jp: '', authors: '', comment: '', importance: '', read_status: '未読' }, false);
   assert.equal(empty.row.children[1].children.length, 1);
   assert.equal(empty.row.children[1].children[0].children[0].textContent, paper.title);
+  assert.equal(empty.row.children[1].children[0].children.length, 1, 'no status badge on an ordinary unread row');
   assert.equal(empty.frame.textContent, '図なし');
 });
 
@@ -230,7 +232,7 @@ test('a late image from an old list cannot replace a refreshed row with a change
   view.disconnect(); loader.clear();
 });
 
-test('demo PNGs include portrait/landscape images under 40KB; compact CSS reserves equal frames and 96px rows', () => {
+test('demo PNGs include portrait/landscape images under 40KB; compact CSS reserves equal frames and row heights', () => {
   const dimensions = [];
   for (const paper of fixture.papers.filter(p => p.figure)) {
     const bytes = readFileSync(new URL(`../demo/figures/${paper.figure.name}`, import.meta.url));
@@ -253,15 +255,13 @@ test('demo PNGs include portrait/landscape images under 40KB; compact CSS reserv
   assert.ok(dimensions.some(([w, h]) => h > w));
   assert.ok(dimensions.some(([w, h]) => w > 2 * h));
   const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
-  assert.match(css, /\.paper-row \{[^}]*height: 96px/);
+  assert.match(css, /\.paper-list > \.cell, \.feed-rows > \.cell \{ min-height: 82px; \}/);
+  assert.match(css, /\.paper-figure \{ width: 88px; height: 66px;/);
   assert.match(css, /\.paper-figure img \{[^}]*width: 88px; height: 66px; object-fit: contain/);
-  assert.match(css, /\.paper-title, \.paper-title-en, \.paper-authors, \.paper-comment \{[^}]*overflow: hidden; text-overflow: ellipsis; white-space: nowrap/);
-  assert.match(css, /@container \(min-width: 700px\)\s*\{\s*\.paper-list \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  const ui = readFileSync(new URL('../ui.css', import.meta.url), 'utf8');
+  assert.match(ui, /\.t1 \{[^}]*white-space: nowrap; overflow: hidden; text-overflow: ellipsis/);
+  assert.match(ui, /\.t2 \{[^}]*white-space: nowrap; overflow: hidden; text-overflow: ellipsis/);
   assert.doesNotMatch(css, /paper-card|line-clamp: 3/);
-  assert.ok(6 * 96 + 12 + 24 + 61 <= 844, 'six rows fit after scrolling the list into view');
-  for (const width of [390, 844]) {
-    const columns = width >= 700 ? 2 : 1;
-    const rowWidth = (width - 32 - (columns - 1) * 12) / columns;
-    assert.ok(rowWidth - 16 - 88 - 10 > 0, 'text column has room at both widths');
-  }
+  // 一覧は 1 列（幅 720px まで）。390 幅で、絵と矢印のほかに文字の幅が残る
+  assert.ok(390 - 32 - 16 - 88 - 12 - 12 - 22 - 16 > 150, 'text column has room at 390');
 });

@@ -120,8 +120,8 @@ test('today entry uses the same reader and the badge belongs only to the list ro
   data.feed[0].notion_id = long.id;
   data.feed[0].pdf = long.pdf;
   const h = await demo(t, new Map(), data);
-  const card = h.$('feed-list').children.find(n => n.className === 'feed-card');
-  await card.descendants('button').find(n => n.textContent === '読む').click();
+  const all = node => node.children.flatMap(child => [child, ...all(child)]);
+  await all(h.$('feed-list')).find(n => n.className.split(' ').includes('feed-today')).click();
   assert.equal(h.$('pdf-language').hidden, false);
   await h.$('pdf-translation').click();
   assert.equal(h.app.viewer.doc.numPages, 4);

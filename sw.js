@@ -1,7 +1,7 @@
-const CACHE = 'paper-reader-shell-v14';
+const CACHE = 'paper-reader-shell-v15';
 const ROOT = new URL('./', self.location.href);
 const SHELL = [
-  'index.html', 'styles.css', 'config.js', 'manifest.webmanifest',
+  'index.html', 'ui.css', 'styles.css', 'config.js', 'manifest.webmanifest',
   'js/app.mjs', 'js/core.mjs', 'js/storage.mjs', 'js/drive.mjs', 'js/reading.mjs', 'js/comments.mjs', 'js/feed.mjs', 'js/feed-view.mjs', 'js/figures.mjs', 'js/pdf-viewer.mjs', 'js/markers.mjs', 'js/marker-view.mjs',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
   'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs',

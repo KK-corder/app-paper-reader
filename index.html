@@ -3,81 +3,155 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#164e52">
+  <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="論文リーダー">
   <meta name="referrer" content="no-referrer">
   <title>論文リーダー</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
   <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./ui.css">
   <link rel="stylesheet" href="./styles.css">
   <script type="module" src="./js/app.mjs"></script>
 </head>
 <body>
   <div id="app">
-    <div id="notice" role="status" hidden></div>
-    <button id="key-banner" type="button" hidden>合言葉を入れてください（設定）</button>
+    <button id="key-banner" class="banner" type="button" hidden>合言葉を入れてください（設定）</button>
+    <button id="sync-banner" class="banner" type="button" hidden>送れていない記録があります（設定）</button>
     <section id="start-view" class="view" hidden aria-labelledby="start-title">
-      <header class="toolbar"><h1 id="start-title">論文リーダー</h1><button class="open-settings">設定</button></header>
-      <main class="welcome">
-        <p class="eyebrow">PDF と要約を、並べて読む</p>
-        <h2>あなたの論文ライブラリ</h2>
-        <p id="start-message" role="status"></p>
-        <a href="?demo=1">デモを開く（架空の論文）</a>
-      </main>
+      <div class="page-scroll">
+        <div class="page">
+          <header class="top">
+            <div class="nav">
+              <div class="nav-right">
+                <button class="icon-btn open-settings" type="button" aria-label="設定"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 2.6h3.4l.5 2.6 1.6.9 2.5-.9 1.7 2.9-2 1.7v1.9l2 1.7-1.7 2.9-2.5-.9-1.6.9-.5 2.6h-3.4l-.5-2.6-1.6-.9-2.5.9-1.7-2.9 2-1.7v-1.9l-2-1.7 1.7-2.9 2.5.9 1.6-.9z"/><circle cx="12" cy="12" r="3"/></svg></button>
+              </div>
+            </div>
+            <h1 id="start-title" class="large">論文</h1>
+          </header>
+          <main class="empty">
+            <b id="start-message" role="status"></b>
+            <button class="pill-btn open-settings" type="button">設定を開く</button>
+            <a class="link-btn start-demo" href="?demo=1">デモを開く（架空の論文）</a>
+          </main>
+        </div>
+      </div>
     </section>
     <section id="list-view" class="view" hidden aria-labelledby="list-title">
-      <header class="toolbar"><h1 id="list-title">論文リーダー</h1><span id="demo-badge" class="badge" hidden>デモ</span><div class="toolbar-actions"><button id="reload">再読み込み</button><button class="open-settings">設定</button></div></header>
-      <div id="library-scroll" class="library-scroll">
-        <section id="feed-list" class="feed-list" aria-label="今日の一本と PDF 待ち" hidden></section>
-        <div class="list-tools"><label for="filter">題・和題・タグで絞り込み</label><input id="filter" type="search" placeholder="キーワードを入力" autocomplete="off"><div class="filter-row"><div id="status-filters" role="group" aria-label="読んだかどうか"></div><button id="clear-filters" hidden>絞り込みを解除</button></div><div id="tag-filters" class="tag-filters" role="group" aria-label="タグ"></div><div class="sort-row"><label for="sort">並び</label><select id="sort"><option value="stars-desc">★ が多い順</option><option value="stars-asc">★ が少ない順</option><option value="added-desc">追加が新しい順</option><option value="added-asc">追加が古い順</option></select></div><div class="list-caption"><span id="count"></span><span id="snapshot-age" hidden></span><span id="generated"></span></div><p id="list-message" role="status"></p></div>
-        <main id="paper-list" class="paper-list" aria-label="論文一覧"></main>
+      <div id="library-scroll" class="page-scroll library-scroll">
+        <div class="page">
+          <header class="top">
+            <div class="nav">
+              <span id="demo-badge" class="badge" hidden>デモ</span>
+              <span class="nav-title compact-title" aria-hidden="true">論文</span>
+              <div class="nav-right">
+                <button id="reload" class="icon-btn" type="button" aria-label="再読み込み"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4.5H15"/></svg></button>
+                <button class="icon-btn open-settings" type="button" aria-label="設定"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 2.6h3.4l.5 2.6 1.6.9 2.5-.9 1.7 2.9-2 1.7v1.9l2 1.7-1.7 2.9-2.5-.9-1.6.9-.5 2.6h-3.4l-.5-2.6-1.6-.9-2.5.9-1.7-2.9 2-1.7v-1.9l-2-1.7 1.7-2.9 2.5.9 1.6-.9z"/><circle cx="12" cy="12" r="3"/></svg></button>
+              </div>
+            </div>
+            <h1 id="list-title" class="large">論文</h1>
+          </header>
+          <main>
+            <section id="feed-list" class="feed-list" aria-label="今日の論文と PDF 待ち" hidden></section>
+            <section class="library" aria-label="論文一覧">
+              <h2 class="sec">一覧</h2>
+              <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg><input id="filter" type="search" placeholder="題・和題・タグで探す" aria-label="一覧を絞り込む" autocomplete="off" enterkeyhint="search"></label>
+              <div id="status-filters" class="seg" role="group" aria-label="読んだかどうか"></div>
+              <div class="list-meta">
+                <span class="list-count"><span id="count"></span><span id="snapshot-age" hidden></span></span>
+                <button id="clear-filters" class="link-btn" type="button" hidden>絞り込みを解除</button>
+                <button id="more-filters" class="link-btn" type="button" aria-expanded="false" aria-controls="filter-more">タグ・並び</button>
+              </div>
+              <div id="filter-more" class="filter-more" hidden>
+                <div id="tag-filters" class="chips tag-filters" role="group" aria-label="タグ"></div>
+                <div class="list"><label class="cell field"><span class="field-label">並び</span><select id="sort" class="field-input"><option value="stars-desc">★ が多い順</option><option value="stars-asc">★ が少ない順</option><option value="added-desc">追加が新しい順</option><option value="added-asc">追加が古い順</option></select></label></div>
+              </div>
+              <p id="list-message" class="footnote list-message" role="status"></p>
+              <div id="paper-list" class="list with-thumb paper-list" aria-label="論文"></div>
+              <p id="generated" class="footnote"></p>
+            </section>
+          </main>
+        </div>
       </div>
     </section>
     <section id="reader-view" class="view" hidden aria-label="論文を読む">
-      <header class="toolbar reader-toolbar"><button id="back-list">‹ 一覧</button><h1 id="reader-title"></h1><button id="read-toggle">読了にする</button><button id="sheet-toggle" aria-expanded="false" aria-controls="info-panel">情報を開く</button></header>
+      <header class="top reader-top">
+        <div class="nav reader-nav">
+          <button id="back-list" class="nav-btn back-btn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>一覧</button>
+          <h1 id="reader-title" class="nav-title reader-title"></h1>
+          <div class="reader-tools">
+            <div id="pdf-language" class="seg pdf-language" role="group" aria-label="PDF の言語" hidden><button id="pdf-original" class="seg-item on" type="button" aria-pressed="true">原文</button><button id="pdf-translation" class="seg-item" type="button" aria-pressed="false">訳</button></div>
+            <span id="page-counter" class="page-counter" aria-live="polite">— / —</span>
+            <div class="zoom"><button id="zoom-out" class="icon-btn" type="button" aria-label="PDF を縮小"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button><span id="zoom-label">100%</span><button id="zoom-in" class="icon-btn" type="button" aria-label="PDF を拡大"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button></div>
+          </div>
+          <button id="read-toggle" class="nav-btn" type="button">読了にする</button>
+          <button id="sheet-toggle" class="icon-btn" type="button" aria-expanded="false" aria-controls="info-panel" aria-label="情報を開く"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4"/></svg></button>
+        </div>
+      </header>
       <main id="reader-layout" class="reader-layout">
         <section id="pdf-panel" class="pdf-panel" aria-label="PDF">
-          <div id="pdf-language" role="group" aria-label="PDF の言語" hidden><button id="pdf-original" aria-pressed="true">原文</button><button id="pdf-translation" aria-pressed="false">訳</button></div>
-          <p id="translation-message" role="status" hidden></p>
-          <div class="pdf-toolbar"><span id="page-counter" aria-live="polite">— / —</span><div><button id="zoom-out" aria-label="PDF を縮小">−</button><span id="zoom-label">100%</span><button id="zoom-in" aria-label="PDF を拡大">＋</button></div></div>
+          <div class="pdf-notes">
+            <p id="translation-message" class="pdf-note" role="status" hidden></p>
+            <p id="pdf-status" class="pdf-note" role="status" hidden></p>
+          </div>
           <div id="marker-toolbar" class="marker-popup" role="group" aria-label="マーカーを付ける" hidden>
-            <div class="marker-actions"><button id="marker-yellow" class="marker-yellow" aria-label="黄">黄</button><button id="marker-blue" class="marker-blue" aria-label="青">青</button><button id="marker-red" class="marker-red" aria-label="赤">赤</button><button id="marker-sticky">付箋</button></div>
+            <div class="marker-actions"><button id="marker-yellow" class="marker-swatch marker-yellow" type="button" aria-label="黄">黄</button><button id="marker-blue" class="marker-swatch marker-blue" type="button" aria-label="青">青</button><button id="marker-red" class="marker-swatch marker-red" type="button" aria-label="赤">赤</button><button id="marker-sticky" class="nav-btn" type="button">付箋</button></div>
             <p id="marker-message" role="status"></p>
           </div>
           <div id="marker-editor" class="marker-popup" role="dialog" aria-label="マーカーの編集" hidden>
-            <label for="marker-note">メモ（200字まで）</label><textarea id="marker-note" rows="3"></textarea>
-            <label for="marker-color">色</label><select id="marker-color"><option value="yellow">黄</option><option value="blue">青</option><option value="red">赤</option></select>
-            <div class="marker-actions"><button id="marker-remove">消す</button><button id="marker-close">閉じる</button></div>
+            <textarea id="marker-note" class="marker-note" rows="3" aria-label="メモ" placeholder="メモ（200字まで）"></textarea>
+            <div class="marker-edit-row">
+              <div class="marker-actions" role="group" aria-label="色"><button id="marker-color-yellow" class="marker-swatch marker-yellow" type="button" aria-label="黄" aria-pressed="false">黄</button><button id="marker-color-blue" class="marker-swatch marker-blue" type="button" aria-label="青" aria-pressed="false">青</button><button id="marker-color-red" class="marker-swatch marker-red" type="button" aria-label="赤" aria-pressed="false">赤</button></div>
+              <select id="marker-color" hidden><option value="yellow">黄</option><option value="blue">青</option><option value="red">赤</option></select>
+            </div>
+            <div class="marker-edit-buttons"><button id="marker-remove" class="nav-btn destructive-text" type="button">消す</button><button id="marker-close" class="nav-btn bold" type="button">閉じる</button></div>
           </div>
-          <p id="pdf-status" role="status" hidden></p>
+          <div id="feed-actions" class="feed-actions" hidden></div>
           <div id="pdf-scroll" class="pdf-scroll" tabindex="0" aria-label="PDF をスクロール"><div id="pdf-pages" class="pdf-pages"></div></div>
         </section>
         <div id="splitter" class="splitter" role="separator" tabindex="0" aria-label="PDF の幅" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50"></div>
         <aside id="info-panel" class="info-panel" aria-label="論文の情報">
-          <div class="info-toolbar"><div class="tabs" role="tablist" aria-label="情報の種類"><button id="summary-tab" role="tab" aria-selected="true" aria-controls="summary-content">要約</button><button id="details-tab" role="tab" aria-selected="false" aria-controls="details-content" tabindex="-1">基本情報</button><button id="comment-tab" role="tab" aria-selected="false" aria-controls="comment-content" tabindex="-1">コメント</button></div><button id="sheet-close" aria-label="情報を閉じる">閉じる</button></div>
-          <div id="summary-content" class="info-content" role="tabpanel" aria-labelledby="summary-tab" tabindex="0"></div>
-          <div id="details-content" class="info-content" role="tabpanel" aria-labelledby="details-tab" tabindex="0" hidden></div>
-          <div id="comment-content" class="info-content" role="tabpanel" aria-labelledby="comment-tab" hidden><label for="comment-editor">コメント</label><textarea id="comment-editor" rows="8" aria-describedby="comment-count"></textarea><p id="comment-count" class="muted" role="status"></p><button id="comment-save">保存</button><p id="comment-message" role="status"></p></div>
+          <div id="sheet-grab" class="grab info-grab" aria-hidden="true"></div>
+          <div id="info-toolbar" class="info-toolbar">
+            <div class="seg info-seg" role="group" aria-label="情報の種類"><button id="summary-tab" class="seg-item on" type="button" aria-pressed="true" aria-controls="summary-content">要約</button><button id="details-tab" class="seg-item" type="button" aria-pressed="false" aria-controls="details-content">基本情報</button><button id="comment-tab" class="seg-item" type="button" aria-pressed="false" aria-controls="comment-content">コメント</button></div>
+            <button id="sheet-close" class="icon-btn" type="button" aria-label="情報を閉じる"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
+          </div>
+          <div id="summary-content" class="info-content" tabindex="0"></div>
+          <div id="details-content" class="info-content" tabindex="0" hidden></div>
+          <div id="comment-content" class="info-content comment-content" hidden><textarea id="comment-editor" class="comment-editor" rows="8" aria-label="コメント" placeholder="コメント" aria-describedby="comment-count"></textarea><div class="comment-bar"><p id="comment-count" class="comment-count" role="status"></p><button id="comment-save" class="pill-btn" type="button">保存</button></div></div>
         </aside>
       </main>
     </section>
     <section id="settings-view" class="view" hidden aria-labelledby="settings-title">
-      <header class="toolbar"><button id="settings-back">‹ 戻る</button><h1 id="settings-title">設定</h1></header>
-      <main class="settings-content">
-        <section><h2>つなぎ先</h2><p id="connection-state"></p>
-          <div id="key-controls" hidden>
-            <label for="key-input">合言葉</label>
-            <input id="key-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
-            <button id="key-save" type="button">保存</button>
-          </div>
-        </section>
-        <section><h2>読了・フィード・コメントの記録</h2><p id="reading-pending" role="status"></p><p id="marker-pending" role="status"></p><p id="reading-error" role="status"></p></section>
-        <section><h2>端末に覚えたもの</h2><button id="clear-reading">読んだページ・パネル幅を消す</button><p class="muted">合言葉と、前回の内容の控えは残ります。</p></section>
-        <p id="settings-message" role="status"></p>
-      </main>
+      <div class="page-scroll">
+        <div class="page">
+          <header class="top">
+            <div class="nav settings-nav"><button id="settings-back" class="nav-btn back-btn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>戻る</button><h1 id="settings-title" class="nav-title">設定</h1><span></span></div>
+          </header>
+          <main class="settings-content">
+            <h2 class="sec">つなぎ先</h2>
+            <div class="list"><p id="connection-state" class="cell connection-state"></p></div>
+            <div id="key-controls" class="list key-controls" hidden>
+              <label class="cell field"><span class="field-label">合言葉</span><input id="key-input" class="field-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼り付け"></label>
+              <button id="key-save" class="cell cell-btn" type="button">保存</button>
+            </div>
+            <p id="reading-pending" class="footnote" role="status"></p>
+            <p id="marker-pending" class="footnote" role="status"></p>
+            <p id="reading-error" class="footnote destructive-text" role="status"></p>
+            <h2 class="sec">この端末</h2>
+            <div class="list"><button id="clear-reading" class="cell cell-btn destructive" type="button">読んだページ・パネル幅を消す</button></div>
+            <p class="footnote">合言葉と前回の内容の控えは残ります。</p>
+            <p id="settings-message" class="footnote" role="status"></p>
+          </main>
+        </div>
+      </div>
     </section>
+    <div id="notice" class="toast" role="status" aria-live="polite"></div>
     <noscript>論文リーダーを使うには JavaScript を有効にしてください。</noscript>
   </div>
 </body>
